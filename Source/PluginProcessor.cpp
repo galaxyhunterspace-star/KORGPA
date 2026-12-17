@@ -697,7 +697,8 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                         // VSTi presets listen on MIDI channel 1 only, so normalize the lane's
                         // incoming notes for the hosted instance. The DAW output below keeps
                         // the original incoming MIDI channel unchanged.
-                        auto instrumentMessage = msg.withChannel(1);
+                        auto instrumentMessage = msg;
+                        instrumentMessage.setChannel(1);
                         targetTrack.pendingMidi.addEvent(instrumentMessage, metadata.samplePosition);
                         routedToHostedInstrument = true;
                     }
@@ -767,7 +768,9 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 } else if (ev.message.isProgramChange() || ev.message.isController()
                                            || ev.message.isPitchWheel() || ev.message.isAftertouch()
                                            || ev.message.isChannelPressure()) {
-                                    tr.pendingMidi.addEvent(ev.message.withChannel(1), samplePos);
+                                    auto instrumentMessage = ev.message;
+                                    instrumentMessage.setChannel(1);
+                                    tr.pendingMidi.addEvent(instrumentMessage, samplePos);
                                 }
                             } else {
                                 if (ev.message.isNoteOn())
