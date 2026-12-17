@@ -560,13 +560,8 @@ void TyrosArrangerProcessor::requestSection(SectionType next) {
 }
 
 void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
-    // Optional arranger start trigger: only a new left-hand key press starts
-    // playback. Right-hand melody notes never start the style.
-    if (isDown && midiNote < splitPoint.load() && startOnKeyboard.load() && !isPlaying.load())
-        setPlaying(true);
-
     // The on-screen keyboard spans both hands. Notes at/above the split point
-    // are live right-hand performance notes, not chord-detection input.
+    // are live right-hand performance notes, never arranger start/stop triggers.
     if (midiNote >= splitPoint.load()) {
         const auto message = isDown
             ? juce::MidiMessage::noteOn(1, midiNote, 0.8f)
@@ -576,18 +571,42 @@ void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
         return;
     }
 
-    const juce::ScopedLock sl(stateLock);
-    if (isDown) heldLeftHandNotes.insert(midiNote);
-    else heldLeftHandNotes.erase(midiNote);
+    bool shouldStart = false;
+    bool shouldStop = false;
+    {
+        const juce::ScopedLock sl(stateLock);
+        const bool wasEmpty = heldLeftHandNotes.empty();
+        if (isDown)
+            heldLeftHandNotes.insert(midiNote);
+        else
+            heldLeftHandNotes.erase(midiNote);
 
-    if (!heldLeftHandNotes.empty()) {
-        // Refresh on every press/release. A single held note is interpreted as
-        // its major chord by ChordDetector; unsupported partial shapes clear
-        // stale chord information instead of leaving the previous chord active.
-        currentChord = chordDetector.detect(heldLeftHandNotes);
-    } else {
-        currentChord = DetectedChord{};
+        const bool isEmpty = heldLeftHandNotes.empty();
+        const int mode = arrangerStartMode.load();
+
+        // Mode 1: momentary playback, started by the first left-hand key and
+        // stopped only after the final held left-hand key is released.
+        if (mode == 1) {
+            shouldStart = isDown && wasEmpty && !isPlaying.load();
+            shouldStop = !isDown && isEmpty && !wasEmpty && isPlaying.load();
+        }
+        // Mode 2: latch playback on the first key press; releases do not stop it.
+        else if (mode == 2) {
+            shouldStart = isDown && wasEmpty && !isPlaying.load();
+        }
+
+        if (!isEmpty) {
+            // Refresh on every press/release. A single held note is interpreted
+            // as its major chord by ChordDetector.
+            currentChord = chordDetector.detect(heldLeftHandNotes);
+        } else {
+            currentChord = DetectedChord{};
+        }
     }
+
+    // Call outside stateLock because setPlaying(false) also acquires that lock.
+    if (shouldStart) setPlaying(true);
+    else if (shouldStop) setPlaying(false);
 }
 
 int TyrosArrangerProcessor::transposeNoteSTT(int note, int channel) const {

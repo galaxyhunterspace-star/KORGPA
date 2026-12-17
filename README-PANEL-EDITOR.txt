@@ -17,11 +17,24 @@ cmake --build build --config Release --target TyrosArrangerVST_VST3
 
 Source archive only; Windows/MSBuild compilation has not been run here.
 
-Arranger start trigger
-----------------------
-The right-side START mode selector offers:
-- START: BUTTON (default): style playback starts with START / STOP.
-- START: KEYBOARD: the first left-hand key press below the SPLIT point starts
-  style playback automatically. Right-hand melody notes do not trigger start.
-The START / STOP button remains available in either mode, and DAW MIDI Start
-continues to work when DAW SYNC is enabled.
+PANEL RESIZING / LAYOUT REFINEMENT
+---------------------------------
+Panel resizing now changes the frame geometry without scaling the individual
+controls. Buttons, labels, sliders and track selectors keep their intended
+control dimensions; their positions are recalculated inside each panel. The
+mixer strips are redistributed across the available width, the main display
+reflows its screen content, and the keyboard keeps a fixed key-bed height while
+using the available panel width. Minimum panel dimensions protect controls from
+being compressed into overlapping or unreadable layouts. Drag deltas are
+normalized against the plug-in window scale so frame movement and resizing
+remain consistent at different editor sizes.
+
+
+Arranger start modes
+--------------------
+- START: BUTTON: playback is controlled by START / STOP (or DAW sync).
+- HOLD TO PLAY: the first left-hand key starts playback; it stops only when the
+  last held left-hand key is released. Holding a multi-note chord keeps it playing.
+- PLAY UNTIL STOP: the first left-hand key starts playback; releasing keys does
+  not stop it. Playback continues until STOP is pressed.
+Right-hand notes never trigger arranger start or stop.

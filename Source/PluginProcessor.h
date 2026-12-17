@@ -85,9 +85,9 @@ public:
     std::atomic<int> liveInputTrack{0};
     std::atomic<bool> autoFillIn{true};
     std::atomic<bool> dawSync{false};
-    // When enabled, the first left-hand key press starts style playback.
-    // When disabled, playback is started only with the START button (or DAW sync).
-    std::atomic<bool> startOnKeyboard{false};
+    // 0 = START button only, 1 = hold left-hand keys to play,
+    // 2 = latch playback until STOP is pressed.
+    std::atomic<int> arrangerStartMode{0};
 
     SectionType currentSection = SectionType::MainA;
     SectionType pendingSection = SectionType::MainA;
