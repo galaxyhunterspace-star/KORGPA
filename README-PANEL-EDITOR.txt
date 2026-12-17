@@ -38,3 +38,20 @@ Arranger start modes
 - PLAY UNTIL STOP: the first left-hand key starts playback; releasing keys does
   not stop it. Playback continues until STOP is pressed.
 Right-hand notes never trigger arranger start or stop.
+
+
+MIXER FADER LAYOUT UPDATE
+The 16 mixer faders now expand vertically with the mixer panel height. Each strip keeps compact track-name, SOLO/MUTE and voice-selection controls, while the fader rails and adjacent LED meters use the remaining vertical space. The mixer panel starts taller to provide longer faders immediately.
+
+
+Per-track octave transpose: each of the 16 mixer strips has a selector (- OCT / 0 / + OCT). It shifts that arranger part by -12, 0, or +12 semitones. Channel 10 percussion is intentionally left unchanged to preserve drum-note mapping.
+
+Per-track octave transpose: each of the 16 mixer strips has a selector (- OCT / 0 / + OCT). It shifts pitched arranger parts by -12, 0, or +12 semitones. RHY1 and RHY2 are kept unchanged to preserve their drum-note maps.
+
+
+SPLIT POINT MARKER
+- The rotary SPLIT control has been removed from the Master panel.
+- A draggable triangular split marker is now placed immediately above the on-screen keyboard.
+- Drag the triangle horizontally to choose the first note assigned to the right hand; notes below it belong to the left hand.
+- The current split note is displayed beside the marker and updates the processor split point immediately.
+- The marker follows the keyboard when the keyboard panel is moved or resized.

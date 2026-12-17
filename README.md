@@ -86,3 +86,7 @@ grip to enlarge or reduce the controls/content in that area independently. The
 main editor window remains resizable as before. Rotary controls use a machined
 bezel, illuminated scale marks and a raised pointer; buttons use layered bevels,
 metallic highlights and active-state illumination.
+
+
+### Draggable keyboard split marker
+The rotary split-point control has been replaced with a triangular draggable marker directly above the five-octave keyboard. Drag it horizontally to set the first right-hand note. The split note is displayed next to the marker, and the marker follows the keyboard panel when it is moved or resized.

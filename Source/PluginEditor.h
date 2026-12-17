@@ -108,6 +108,22 @@ private:
     juce::Point<float> lastPosition;
 };
 
+// Draggable split-point marker positioned directly above the on-screen keyboard.
+class SplitPointMarker : public juce::Component {
+public:
+    explicit SplitPointMarker(std::function<void(int)> changed);
+    void setSplitPoint(int midiNote);
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+private:
+    int noteFromX(float x) const;
+    float xForNote(int midiNote) const;
+    void updateFromX(float x);
+    int splitNote = 60;
+    std::function<void(int)> onChanged;
+};
+
 // Five-octave on-screen MIDI keyboard (C2-C7).
 class FiveOctaveKeyboard : public juce::Component {
 public:
@@ -154,8 +170,7 @@ private:
     juce::ComboBox startModeSelector;
     juce::Slider tempoSlider;
     juce::Label tempoLabel{"tempoLabel", "TEMPO"};
-    juce::Slider splitSlider;
-    juce::Label splitLabel{"splitLabel", "SPLIT"};
+    SplitPointMarker splitPointMarker{[this](int note) { processor.splitPoint.store(note); }};
     juce::ToggleButton autoFillBtn{"AUTO FILL"};
     juce::ToggleButton dawSyncBtn{"SYNC"};
     juce::TextButton loadStyBtn{"LOAD .STY"};
@@ -169,7 +184,7 @@ private:
 
     // Independently movable/resizable panel frames in the 1600x700 design space.
     std::array<juce::Rectangle<float>, 6> panelBounds{{
-        {28,38,270,218}, {308,38,532,218}, {850,38,438,218},
+        {28,38,270,218}, {308,38,532,320}, {850,38,438,218},
         {1298,38,274,218}, {28,270,1544,112}, {24,466,1552,204}
     }};
     std::array<std::unique_ptr<PanelResizeGrip>, 6> panelResizeGrips;
@@ -182,6 +197,7 @@ private:
     std::array<float, 16> meterPeakHold{};
     std::array<juce::ToggleButton, 16> muteButtons;
     std::array<juce::Slider, 16> volSliders;
+    std::array<juce::ComboBox, 16> octaveTransposeSelectors;
     std::array<juce::TextButton, 16> pluginSelectButtons;
 
     std::set<int> pressedKeys;

@@ -774,9 +774,16 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                         int idx = ch - 1;
                         auto& tr = tracks[idx];
                         if (!tr.muted.load()) {
-                            int outNote = ev.message.isNoteOnOrOff()
-                                ? transposeNoteSTT(ev.message.getNoteNumber(), ch)
-                                : 0;
+                            int outNote = 0;
+                            if (ev.message.isNoteOnOrOff()) {
+                                outNote = transposeNoteSTT(ev.message.getNoteNumber(), ch);
+                                // Apply the mixer strip's octave shift after chord/root
+                                // transposition. Keep both Yamaha rhythm parts' drum-note
+                                // maps intact (RHY1/RHY2 are track indices 8 and 9).
+                                if (idx != 8 && idx != 9)
+                                    outNote = juce::jlimit(0, 127,
+                                        outNote + tr.octaveTranspose.load());
+                            }
 
                             int samplePos = juce::jlimit(0, std::max(0, numSamples - 1),
                                 static_cast<int>(((ev.beatOffset - prevMod) / std::max(1e-6, beatsPerBlock)) * numSamples));
