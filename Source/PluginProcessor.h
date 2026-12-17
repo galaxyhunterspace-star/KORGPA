@@ -108,6 +108,8 @@ private:
     int clockTickCounter = 0;
 
     std::set<int> heldLeftHandNotes;
+    juce::MidiBuffer virtualMidiInput;
+    juce::CriticalSection virtualMidiLock;
     juce::CriticalSection stateLock;
     juce::CriticalSection pluginInstanceLock;
     juce::CriticalSection pluginLoadLock;
