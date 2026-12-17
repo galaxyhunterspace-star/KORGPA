@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <set>
+#include <vector>
 #include <memory>
 
 struct HostedTrackSlot {
@@ -42,12 +43,14 @@ public:
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
 
-    // Hostowanie zewnetrznych pluginow VST3 dla kazdej z 16 sciezek
+    // Hostowanie zewnetrznych pluginow VST3 oraz VST2 (.dll) dla kazdej z 16 sciezek
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
     std::atomic<bool> isScanningPlugins{false};
     juce::String lastPluginError;
+    juce::StringArray customScanFolders;
 
+    void addCustomScanFolder(const juce::File& folder);
     void scanDefaultVst3Plugins();
     bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
     void clearPluginForTrack(int trackIndex);
@@ -97,6 +100,7 @@ private:
     std::array<SynthVoice, 32> voices;
 
     static juce::String getTyrosTrackLabel(int trackIndex);
+    void collectStudioOneVstFolders(juce::FileSearchPath& vst3Paths, juce::FileSearchPath& vst2Paths) const;
     void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
     int transposeNoteSTT(int note, int channel) const;
     void advanceSectionAtBarBoundary();

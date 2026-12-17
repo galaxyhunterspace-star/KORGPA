@@ -50,7 +50,8 @@ private:
     juce::ToggleButton autoFillBtn{"AUTO FILL"};
     juce::ToggleButton dawSyncBtn{"SYNC"};
     juce::TextButton loadStyBtn{"LOAD .STY"};
-    juce::TextButton scanPluginsBtn{"SCAN VST3"};
+    juce::TextButton scanPluginsBtn{"SCAN VST2/3"};
+    juce::TextButton addFolderBtn{"+ FOLDER"};
 
     std::array<juce::TextButton, 12> sectionButtons;
 

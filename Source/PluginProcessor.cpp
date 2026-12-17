@@ -39,8 +39,16 @@ void TyrosArrangerProcessor::clearAllHostedPlugins() {
     }
 }
 
+void TyrosArrangerProcessor::addCustomScanFolder(const juce::File& folder) {
+    if (!folder.isDirectory()) return;
+    const juce::ScopedLock loadGuard(pluginLoadLock);
+    const auto fullPath = folder.getFullPathName();
+    if (!customScanFolders.contains(fullPath, true)) {
+        customScanFolders.add(fullPath);
+    }
+}
+
 juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
-    // Typowe partie stylu Yamaha Tyros (kanaly 9..16 to indeksy 8..15; kanal 10 = indeks 9 = Rhythm/Drums, kanal 11 = indeks 10 = Bass)
     switch (trackIndex) {
         case 8:  return "RHY2";
         case 9:  return "DRUM";
@@ -54,6 +62,41 @@ juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
     }
 }
 
+void TyrosArrangerProcessor::collectStudioOneVstFolders(juce::FileSearchPath& vst3Paths, juce::FileSearchPath& vst2Paths) const {
+#if JUCE_WINDOWS
+    const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+    const juce::File presonusDir = appData.getChildFile("PreSonus");
+    if (!presonusDir.isDirectory()) return;
+
+    juce::Array<juce::File> filesFound;
+    presonusDir.findChildFiles(filesFound, juce::File::findFiles, true, "*.xml;*.settings;*.log");
+
+    for (const auto& f : filesFound) {
+        const auto content = f.loadFileAsString();
+        if (content.isEmpty()) continue;
+
+        juce::StringArray tokens;
+        tokens.addTokens(content, "\r\n\"<>", "");
+        for (const auto& tok : tokens) {
+            const auto trimmed = tok.trim();
+            if (trimmed.length() >= 3 && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/')) {
+                juce::File candidate(trimmed);
+                if (candidate.isDirectory()) {
+                    const auto lower = trimmed.toLowerCase();
+                    if (lower.contains("vst3")) {
+                        vst3Paths.addIfNotAlreadyThere(candidate);
+                    } else if (lower.contains("vst")) {
+                        vst2Paths.addIfNotAlreadyThere(candidate);
+                    }
+                }
+            }
+        }
+    }
+#else
+    juce::ignoreUnused(vst3Paths, vst2Paths);
+#endif
+}
+
 void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     if (isScanningPlugins.exchange(true)) return;
 
@@ -61,27 +104,67 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     knownPlugins.clear();
     lastPluginError.clear();
 
+    juce::FileSearchPath studioOneVst3;
+    juce::FileSearchPath studioOneVst2;
+    collectStudioOneVstFolders(studioOneVst3, studioOneVst2);
+
     for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
         auto* fmt = pluginFormatManager.getFormat(i);
-        if (fmt == nullptr || !fmt->getName().containsIgnoreCase("VST3")) continue;
+        if (fmt == nullptr) continue;
+
+        const auto fmtName = fmt->getName();
+        const bool isVst3 = fmtName.containsIgnoreCase("VST3");
+        const bool isVst2 = (!isVst3) && (fmtName.containsIgnoreCase("VST") || fmtName.containsIgnoreCase("DLL"));
+        if (!isVst3 && !isVst2) continue;
 
         juce::FileSearchPath searchPaths = fmt->getDefaultLocationsToSearch();
+
 #if JUCE_WINDOWS
-        juce::File commonVst3("C:\\Program Files\\Common Files\\VST3");
-        if (commonVst3.isDirectory()) {
-            searchPaths.addIfNotAlreadyThere(commonVst3);
+        if (isVst3) {
+            juce::File commonVst3("C:\\Program Files\\Common Files\\VST3");
+            if (commonVst3.isDirectory()) searchPaths.addIfNotAlreadyThere(commonVst3);
+
+            for (int p = 0; p < studioOneVst3.getNumPaths(); ++p) {
+                searchPaths.addIfNotAlreadyThere(studioOneVst3[p]);
+            }
+        } else if (isVst2) {
+            const char* defaultDllDirs[] = {
+                "C:\\Program Files\\Steinberg\\VstPlugins",
+                "C:\\Program Files\\Common Files\\Steinberg\\VST2",
+                "C:\\Program Files\\Common Files\\VST2",
+                "C:\\Program Files\\VstPlugins",
+                "C:\\VSTPlugins",
+                "C:\\VST"
+            };
+            for (const char* dirPath : defaultDllDirs) {
+                juce::File d(dirPath);
+                if (d.isDirectory()) searchPaths.addIfNotAlreadyThere(d);
+            }
+
+            for (int p = 0; p < studioOneVst2.getNumPaths(); ++p) {
+                searchPaths.addIfNotAlreadyThere(studioOneVst2[p]);
+            }
         }
 #endif
+
+        for (const auto& customPath : customScanFolders) {
+            juce::File cf(customPath);
+            if (cf.isDirectory()) {
+                searchPaths.addIfNotAlreadyThere(cf);
+            }
+        }
+
+        if (searchPaths.getNumPaths() == 0) continue;
+
         juce::PluginDirectoryScanner scanner(knownPlugins, *fmt, searchPaths, true, juce::File());
         juce::String currentFile;
 
-        // Skanuj bezpiecznie pojedyncze pliki; w razie problemu z pojedynczym plikiem nie przerywaj calego skanowania
-        for (int safetyCounter = 0; safetyCounter < 2000; ++safetyCounter) {
+        for (int safetyCounter = 0; safetyCounter < 4000; ++safetyCounter) {
             bool hasMore = false;
             try {
                 hasMore = scanner.scanNextFile(true, currentFile);
             } catch (...) {
-                lastPluginError = "Pominieto bledny plik VST3: " + currentFile;
+                lastPluginError = "Pominieto bledny plik wtyczki: " + currentFile;
                 hasMore = true;
             }
             if (!hasMore) break;
@@ -113,7 +196,6 @@ bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::Plug
         return false;
     }
 
-    // Ustaw bezpieczny uklad wejsc/wyjsc dla instrumentu VST3 (0 wejsc audio, 2 wyjscia stereo)
     instance->enableAllBuses();
     instance->setPlayConfigDetails(0, 2, sr, bs);
     instance->prepareToPlay(sr, bs);
@@ -216,7 +298,6 @@ int TyrosArrangerProcessor::transposeNoteSTT(int note, int channel) const {
     if (channel == 10) return note;
     if (!currentChord.valid) return note;
 
-    // W stylach Yamahy Tyros kanal 11 to bas (przesuniecie wg najnizszego basu/root), pozostale partie wg prymitywnego root akordu
     int semitones = (channel == 11) ? currentChord.bass : currentChord.root;
     int transposed = note + semitones;
     while (transposed > 108) transposed -= 12;
@@ -350,7 +431,6 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         currentBeat = nextBeat;
     }
 
-    // Wbudowany syntezator
     auto* left = buffer.getWritePointer(0);
     auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
 
@@ -377,7 +457,6 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         if (right) right[s] = sample * 0.25f;
     }
 
-    // Renderuj wybrane na poszczegolnych sciezkach wtyczki VST3 i zmiksuj do wyjscia
     juce::AudioBuffer<float> trackAudio(2, numSamples);
     for (int i = 0; i < 16; ++i) {
         auto& tr = tracks[i];

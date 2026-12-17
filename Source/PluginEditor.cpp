@@ -151,18 +151,35 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
             juce::MessageManager::callAsync([safeThis]() {
                 if (safeThis == nullptr) return;
                 safeThis->scanPluginsBtn.setEnabled(true);
-                safeThis->scanPluginsBtn.setButtonText("SCAN VST3");
-                juce::String msg = "Znaleziono pluginow VST3: " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
+                safeThis->scanPluginsBtn.setButtonText("SCAN VST2/3");
+                juce::String msg = "Znaleziono pluginow (VST3 / VST2 .dll): " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
                 if (safeThis->processor.lastPluginError.isNotEmpty()) {
                     msg += "\nUwaga: " + safeThis->processor.lastPluginError;
                 }
                 juce::AlertWindow::showMessageBoxAsync(
                     juce::MessageBoxIconType::InfoIcon,
-                    "Skanowanie VST3",
+                    "Skanowanie VST2 / VST3",
                     msg
                 );
             });
         });
+    };
+
+    addAndMakeVisible(addFolderBtn);
+    addFolderBtn.onClick = [this]() {
+        fileChooser = std::make_unique<juce::FileChooser>("Wybierz folder z wtyczkami VST2 (.dll) lub VST3", juce::File{});
+        fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [this](const juce::FileChooser& fc) {
+                auto folder = fc.getResult();
+                if (folder.isDirectory()) {
+                    processor.addCustomScanFolder(folder);
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::MessageBoxIconType::InfoIcon,
+                        "Dodano folder VST",
+                        "Dodano sciezke:\n" + folder.getFullPathName() + "\nKliknij SCAN VST2/3, aby przeskanowac folder."
+                    );
+                }
+            });
     };
 
     static const char* secNames[12] = {
@@ -223,14 +240,15 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
 
     const int numTypes = processor.knownPlugins.getNumTypes();
     if (numTypes == 0) {
-        menu.addItem(2, "Brak zeskanowanych VST3 (kliknij SCAN VST3)", false);
+        menu.addItem(2, "Brak zeskanowanych VST2/VST3 (kliknij SCAN VST2/3)", false);
     } else {
         for (int i = 0; i < numTypes; ++i) {
             auto desc = processor.knownPlugins.getType(i);
             bool isSelected = (desc != nullptr &&
                                processor.tracks[trackIndex].hostedPluginName == desc->name &&
                                processor.tracks[trackIndex].pluginInstance != nullptr);
-            menu.addItem(100 + i, desc != nullptr ? desc->name : juce::String("Plugin"), true, isSelected);
+            juce::String label = desc != nullptr ? (desc->name + " [" + desc->pluginFormatName + "]") : juce::String("Plugin");
+            menu.addItem(100 + i, label, true, isSelected);
         }
     }
 
@@ -248,7 +266,7 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
                     } else {
                         juce::AlertWindow::showMessageBoxAsync(
                             juce::MessageBoxIconType::WarningIcon,
-                            "Blad wczytania VST3",
+                            "Blad wczytania wtyczki",
                             processor.lastPluginError.isNotEmpty()
                                 ? processor.lastPluginError
                                 : ("Nie udalo sie zaladowac wtyczki: " + desc->name)
@@ -352,7 +370,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.fillRoundedRectangle(32.0f, 368.0f, static_cast<float>(getWidth()) - 64.0f, 222.0f, 6.0f);
     g.setColour(juce::Colour(0xffff8c24));
     g.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
-    g.drawText("16 TRACKS (TYROS CH9-16: RHY2/DRUM/BASS/CHD1/CHD2/PAD/PHR1/PHR2 | VST3 PER TRACK)", 44, 374, 860, 18, juce::Justification::left);
+    g.drawText("16 TRACKS (TYROS CH9-16: RHY2/DRUM/BASS/CHD1/CHD2/PAD/PHR1/PHR2 | VST2 .DLL & VST3 PER TRACK)", 44, 374, 880, 18, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
@@ -392,7 +410,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VST3: " + juce::String(processor.knownPlugins.getNumTypes()) +
+               " | VST2/3: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
                disp.getX() + 12.0f, disp.getBottom() - 28.0f, 436.0f, 20.0f, juce::Justification::left);
 }
@@ -401,10 +419,11 @@ void TyrosArrangerEditor::resized() {
     splitLabel.setBounds(36, 80, 70, 16);
     splitSlider.setBounds(36, 98, 70, 82);
 
-    loadStyBtn.setBounds(118, 92, 150, 28);
-    scanPluginsBtn.setBounds(118, 124, 150, 26);
-    autoFillBtn.setBounds(118, 154, 72, 24);
-    dawSyncBtn.setBounds(196, 154, 72, 24);
+    loadStyBtn.setBounds(118, 86, 150, 26);
+    scanPluginsBtn.setBounds(118, 115, 86, 26);
+    addFolderBtn.setBounds(207, 115, 61, 26);
+    autoFillBtn.setBounds(118, 146, 72, 24);
+    dawSyncBtn.setBounds(196, 146, 72, 24);
 
     tempoLabel.setBounds(775, 72, 100, 16);
     tempoSlider.setBounds(775, 90, 100, 92);

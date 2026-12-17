@@ -74,8 +74,6 @@ public:
         }
 
         if (markers.empty()) {
-            // Tryb awaryjny dla plikow STY/MIDI bez rozpoznanych markerow sekcji:
-            // zbieramy nuty/CC z kanalow 9..16 (lub z calego pliku jesli brak na 9..16)
             StyleSection fallbackSec;
             double maxBeat = 4.0;
             bool foundAny = false;
@@ -140,7 +138,6 @@ public:
                 }
             }
 
-            // Jesli w danym przedziale nie bylo zadnych zdarzen, uzyj zdarzen z kanalow 9..16 z calego pliku jako podkladu
             if (sec.events.empty()) {
                 for (int t = 0; t < midiFile.getNumTracks(); ++t) {
                     const auto* track = midiFile.getTrack(t);
@@ -161,7 +158,6 @@ public:
             sections[markers[m].type] = std::move(sec);
         }
 
-        // Upewnij sie, ze istnieje przynajmniej jedna sekcja glowna MainA
         if (sections.find(SectionType::MainA) == sections.end() && !sections.empty()) {
             sections[SectionType::MainA] = sections.begin()->second;
         }
@@ -174,7 +170,6 @@ private:
         auto n = name.trim().toLowerCase();
         if (n.isEmpty()) return false;
 
-        // Intro (Yamaha Tyros: Intro 1/A, Intro 2/B, Intro 3/C)
         if (n == "intro a" || n == "intro 1" || n == "intro i" || n.startsWith("intro 1") || n.startsWith("intro a")) {
             out = SectionType::Intro1; return true;
         }
@@ -183,7 +178,6 @@ private:
             out = SectionType::Intro2; return true;
         }
 
-        // Main / Variation (Yamaha Tyros: Main A/B/C/D)
         if (n == "main a" || n == "var 1" || n == "variation 1" || n.startsWith("main a")) {
             out = SectionType::MainA; return true;
         }
@@ -197,7 +191,6 @@ private:
             out = SectionType::MainD; return true;
         }
 
-        // Fill In / Break (Yamaha Tyros: Fill In AA, BB, CC, DD, BA, AB, Break)
         if (n == "fill in aa" || n == "fill a" || n == "fill 1" || n == "fill ba" || n.startsWith("fill in aa") || n.startsWith("fill a")) {
             out = SectionType::FillA; return true;
         }
@@ -211,7 +204,6 @@ private:
             out = SectionType::FillD; return true;
         }
 
-        // Ending / Outro (Yamaha Tyros: Ending A/B/C)
         if (n == "ending a" || n == "ending 1" || n == "outro 1" || n == "outro a" || n.startsWith("ending a") || n.startsWith("ending 1")) {
             out = SectionType::Outro1; return true;
         }
