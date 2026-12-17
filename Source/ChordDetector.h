@@ -5,7 +5,7 @@
 
 struct DetectedChord {
     int root = 0;           // 0 = C, 1 = C#, ... 11 = B
-    int bass = 0;           // Najniższa nuta (dla akordów slash)
+    int bass = 0;           // Najnizsza nuta (dla akordow slash)
     juce::String name = "-";
     bool valid = false;
 };

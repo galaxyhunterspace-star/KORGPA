@@ -18,10 +18,10 @@ struct HostedTrackSlot {
 class TyrosArrangerProcessor : public juce::AudioProcessor {
 public:
     TyrosArrangerProcessor();
-    ~TyrosArrangerProcessor() override = default;
+    ~TyrosArrangerProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -42,12 +42,16 @@ public:
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
 
-    // Hostowanie zewnętrznych pluginów VST3 dla każdej z 16 ścieżek
+    // Hostowanie zewnetrznych pluginow VST3 dla kazdej z 16 sciezek
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
+    std::atomic<bool> isScanningPlugins{false};
+    juce::String lastPluginError;
+
     void scanDefaultVst3Plugins();
     bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
     void clearPluginForTrack(int trackIndex);
+    void clearAllHostedPlugins();
 
     std::array<HostedTrackSlot, 16> tracks;
     std::atomic<bool> isPlaying{false};
@@ -80,6 +84,7 @@ private:
 
     std::set<int> heldLeftHandNotes;
     juce::CriticalSection stateLock;
+    juce::CriticalSection pluginLoadLock;
 
     struct SynthVoice {
         bool active = false;
@@ -91,6 +96,7 @@ private:
     };
     std::array<SynthVoice, 32> voices;
 
+    static juce::String getTyrosTrackLabel(int trackIndex);
     void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
     int transposeNoteSTT(int note, int channel) const;
     void advanceSectionAtBarBoundary();

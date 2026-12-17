@@ -15,49 +15,152 @@ TyrosArrangerProcessor::TyrosArrangerProcessor()
     }
 }
 
-void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
-    knownPlugins.clear();
-    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
-        auto* fmt = pluginFormatManager.getFormat(i);
-        if (fmt->getName().containsIgnoreCase("VST3")) {
-            auto searchPaths = fmt->getDefaultLocationsToSearch();
-            juce::PluginDirectoryScanner scanner(knownPlugins, *fmt, searchPaths, true, juce::File());
-            juce::String name;
-            while (scanner.scanNextFile(true, name)) {}
+TyrosArrangerProcessor::~TyrosArrangerProcessor() {
+    clearAllHostedPlugins();
+}
+
+void TyrosArrangerProcessor::releaseResources() {
+    for (int i = 0; i < 16; ++i) {
+        std::unique_ptr<juce::AudioPluginInstance> toRelease;
+        {
+            const juce::ScopedLock sl(stateLock);
+            toRelease = std::move(tracks[i].pluginInstance);
+            tracks[i].pendingMidi.clear();
+        }
+        if (toRelease != nullptr) {
+            toRelease->releaseResources();
         }
     }
 }
 
+void TyrosArrangerProcessor::clearAllHostedPlugins() {
+    for (int i = 0; i < 16; ++i) {
+        clearPluginForTrack(i);
+    }
+}
+
+juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
+    // Typowe partie stylu Yamaha Tyros (kanaly 9..16 to indeksy 8..15; kanal 10 = indeks 9 = Rhythm/Drums, kanal 11 = indeks 10 = Bass)
+    switch (trackIndex) {
+        case 8:  return "RHY2";
+        case 9:  return "DRUM";
+        case 10: return "BASS";
+        case 11: return "CHD1";
+        case 12: return "CHD2";
+        case 13: return "PAD";
+        case 14: return "PHR1";
+        case 15: return "PHR2";
+        default: return "T" + juce::String(trackIndex + 1);
+    }
+}
+
+void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
+    if (isScanningPlugins.exchange(true)) return;
+
+    const juce::ScopedLock loadGuard(pluginLoadLock);
+    knownPlugins.clear();
+    lastPluginError.clear();
+
+    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
+        auto* fmt = pluginFormatManager.getFormat(i);
+        if (fmt == nullptr || !fmt->getName().containsIgnoreCase("VST3")) continue;
+
+        juce::FileSearchPath searchPaths = fmt->getDefaultLocationsToSearch();
+#if JUCE_WINDOWS
+        juce::File commonVst3("C:\\Program Files\\Common Files\\VST3");
+        if (commonVst3.isDirectory()) {
+            searchPaths.addIfNotAlreadyThere(commonVst3);
+        }
+#endif
+        juce::PluginDirectoryScanner scanner(knownPlugins, *fmt, searchPaths, true, juce::File());
+        juce::String currentFile;
+
+        // Skanuj bezpiecznie pojedyncze pliki; w razie problemu z pojedynczym plikiem nie przerywaj calego skanowania
+        for (int safetyCounter = 0; safetyCounter < 2000; ++safetyCounter) {
+            bool hasMore = false;
+            try {
+                hasMore = scanner.scanNextFile(true, currentFile);
+            } catch (...) {
+                lastPluginError = "Pominieto bledny plik VST3: " + currentFile;
+                hasMore = true;
+            }
+            if (!hasMore) break;
+        }
+    }
+
+    isScanningPlugins.store(false);
+}
+
 bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc) {
     if (trackIndex < 0 || trackIndex >= 16) return false;
+
+    const juce::ScopedLock loadGuard(pluginLoadLock);
+    const double sr = (currentSampleRate > 1000.0) ? currentSampleRate : 44100.0;
+    const int bs = (currentBlockSize > 16) ? currentBlockSize : 512;
+
     juce::String errorMsg;
-    auto instance = pluginFormatManager.createPluginInstance(desc, currentSampleRate, currentBlockSize, errorMsg);
-    if (instance == nullptr) return false;
+    std::unique_ptr<juce::AudioPluginInstance> instance;
 
-    instance->setPlayConfigDetails(0, 2, currentSampleRate, currentBlockSize);
-    instance->prepareToPlay(currentSampleRate, currentBlockSize);
+    try {
+        instance = pluginFormatManager.createPluginInstance(desc, sr, bs, errorMsg);
+    } catch (...) {
+        lastPluginError = "Wyjatek podczas ladowania: " + desc.name;
+        return false;
+    }
 
-    const juce::ScopedLock sl(stateLock);
-    tracks[trackIndex].pluginInstance = std::move(instance);
-    tracks[trackIndex].hostedPluginName = desc.name;
-    tracks[trackIndex].pendingMidi.clear();
+    if (instance == nullptr) {
+        lastPluginError = errorMsg.isNotEmpty() ? errorMsg : ("Nie udalo sie zaladowac: " + desc.name);
+        return false;
+    }
+
+    // Ustaw bezpieczny uklad wejsc/wyjsc dla instrumentu VST3 (0 wejsc audio, 2 wyjscia stereo)
+    instance->enableAllBuses();
+    instance->setPlayConfigDetails(0, 2, sr, bs);
+    instance->prepareToPlay(sr, bs);
+
+    std::unique_ptr<juce::AudioPluginInstance> previous;
+    {
+        const juce::ScopedLock sl(stateLock);
+        previous = std::move(tracks[trackIndex].pluginInstance);
+        tracks[trackIndex].pluginInstance = std::move(instance);
+        tracks[trackIndex].hostedPluginName = desc.name;
+        tracks[trackIndex].pendingMidi.clear();
+    }
+
+    if (previous != nullptr) {
+        previous->releaseResources();
+        previous.reset();
+    }
+
+    lastPluginError.clear();
     return true;
 }
 
 void TyrosArrangerProcessor::clearPluginForTrack(int trackIndex) {
     if (trackIndex < 0 || trackIndex >= 16) return;
-    const juce::ScopedLock sl(stateLock);
-    tracks[trackIndex].pluginInstance.reset();
-    tracks[trackIndex].hostedPluginName = "INT";
-    tracks[trackIndex].pendingMidi.clear();
+
+    std::unique_ptr<juce::AudioPluginInstance> previous;
+    {
+        const juce::ScopedLock sl(stateLock);
+        previous = std::move(tracks[trackIndex].pluginInstance);
+        tracks[trackIndex].hostedPluginName = "INT";
+        tracks[trackIndex].pendingMidi.clear();
+    }
+
+    if (previous != nullptr) {
+        previous->releaseResources();
+        previous.reset();
+    }
 }
 
 void TyrosArrangerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     currentSampleRate = sampleRate;
     currentBlockSize = samplesPerBlock;
+
     const juce::ScopedLock sl(stateLock);
     for (auto& tr : tracks) {
         if (tr.pluginInstance != nullptr) {
+            tr.pluginInstance->setPlayConfigDetails(0, 2, sampleRate, samplesPerBlock);
             tr.pluginInstance->prepareToPlay(sampleRate, samplesPerBlock);
         }
     }
@@ -70,6 +173,7 @@ void TyrosArrangerProcessor::setPlaying(bool play) {
     } else {
         const juce::ScopedLock sl(stateLock);
         for (auto& v : voices) v.active = false;
+        for (auto& tr : tracks) tr.pendingMidi.clear();
     }
 }
 
@@ -112,6 +216,7 @@ int TyrosArrangerProcessor::transposeNoteSTT(int note, int channel) const {
     if (channel == 10) return note;
     if (!currentChord.valid) return note;
 
+    // W stylach Yamahy Tyros kanal 11 to bas (przesuniecie wg najnizszego basu/root), pozostale partie wg prymitywnego root akordu
     int semitones = (channel == 11) ? currentChord.bass : currentChord.root;
     int transposed = note + semitones;
     while (transposed > 108) transposed -= 12;
@@ -159,6 +264,8 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     juce::MidiBuffer outMidi;
 
     const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0) return;
+
     const double bpm = juce::jlimit(40.0, 240.0, tempoBPM.load());
     const int split = splitPoint.load();
 
@@ -189,6 +296,11 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         double nextBeat = currentBeat + beatsPerBlock;
 
         auto it = styParser.sections.find(currentSection);
+        if (it == styParser.sections.end() && !styParser.sections.empty()) {
+            it = styParser.sections.find(SectionType::MainA);
+            if (it == styParser.sections.end()) it = styParser.sections.begin();
+        }
+
         if (it != styParser.sections.end()) {
             const auto& sec = it->second;
             double secLen = std::max(4.0, sec.lengthInBeats);
@@ -214,7 +326,6 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 static_cast<int>(((ev.beatOffset - prevMod) / std::max(1e-6, beatsPerBlock)) * numSamples));
 
                             if (tr.pluginInstance != nullptr) {
-                                // Wyślij nutę bezpośrednio do wybranego pluginu VST3 na tej ścieżce
                                 if (ev.message.isNoteOn()) {
                                     float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity() * tr.volume.load());
                                     tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(ch, outNote, vel), samplePos);
@@ -222,7 +333,6 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                     tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(ch, outNote), samplePos);
                                 }
                             } else {
-                                // Brzmienie wbudowane w aranżer
                                 if (ev.message.isNoteOn())
                                     triggerInternalVoice(ch, outNote, ev.message.getFloatVelocity() * tr.volume.load(), true);
                                 else if (ev.message.isNoteOff())
@@ -267,18 +377,46 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         if (right) right[s] = sample * 0.25f;
     }
 
-    // Renderuj wybrane na poszczególnych ścieżkach wtyczki VST3 i zmiksuj do wyjścia
+    // Renderuj wybrane na poszczegolnych sciezkach wtyczki VST3 i zmiksuj do wyjscia
     juce::AudioBuffer<float> trackAudio(2, numSamples);
     for (int i = 0; i < 16; ++i) {
         auto& tr = tracks[i];
         if (tr.pluginInstance != nullptr) {
             trackAudio.clear();
-            tr.pluginInstance->processBlock(trackAudio, tr.pendingMidi);
-            tr.pendingMidi.clear();
-            if (!tr.muted.load()) {
-                float gain = tr.volume.load();
-                for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
-                    buffer.addFrom(ch, 0, trackAudio, juce::jmin(ch, trackAudio.getNumChannels() - 1), 0, numSamples, gain);
+            juce::MidiBuffer midiForBlock;
+            midiForBlock.swapWith(tr.pendingMidi);
+
+            const int instIns = tr.pluginInstance->getTotalNumInputChannels();
+            const int instOuts = tr.pluginInstance->getTotalNumOutputChannels();
+            if (instOuts > 0) {
+                if (instIns > 0 || instOuts != 2) {
+                    juce::AudioBuffer<float> safeBuf(juce::jmax(1, instIns + instOuts), numSamples);
+                    safeBuf.clear();
+                    try {
+                        tr.pluginInstance->processBlock(safeBuf, midiForBlock);
+                    } catch (...) {}
+
+                    if (!tr.muted.load()) {
+                        float gain = tr.volume.load();
+                        int startOutCh = juce::jmin(instIns, safeBuf.getNumChannels() - 1);
+                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
+                            int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
+                            if (srcCh >= 0) {
+                                buffer.addFrom(ch, 0, safeBuf, srcCh, 0, numSamples, gain);
+                            }
+                        }
+                    }
+                } else {
+                    try {
+                        tr.pluginInstance->processBlock(trackAudio, midiForBlock);
+                    } catch (...) {}
+
+                    if (!tr.muted.load()) {
+                        float gain = tr.volume.load();
+                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
+                            buffer.addFrom(ch, 0, trackAudio, juce::jmin(ch, trackAudio.getNumChannels() - 1), 0, numSamples, gain);
+                        }
+                    }
                 }
             }
         } else {

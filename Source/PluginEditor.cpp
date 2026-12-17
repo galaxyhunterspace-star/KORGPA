@@ -126,7 +126,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
 
     addAndMakeVisible(loadStyBtn);
     loadStyBtn.onClick = [this]() {
-        fileChooser = std::make_unique<juce::FileChooser>("Wybierz styl Yamaha (.sty)", juce::File{}, "*.sty");
+        fileChooser = std::make_unique<juce::FileChooser>("Wybierz styl Yamaha Tyros (.sty)", juce::File{}, "*.sty;*.mid;*.kar");
         fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [this](const juce::FileChooser& fc) {
                 auto file = fc.getResult();
@@ -141,13 +141,28 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
 
     addAndMakeVisible(scanPluginsBtn);
     scanPluginsBtn.onClick = [this]() {
-        processor.scanDefaultVst3Plugins();
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::InfoIcon,
-            "Skanowanie VST3 zakończone",
-            "Znaleziono pluginów: " + juce::String(processor.knownPlugins.getNumTypes()) +
-            ". Kliknij przycisk pluginu na wybranej ścieżce (T1-T16), aby go przypisać."
-        );
+        scanPluginsBtn.setEnabled(false);
+        scanPluginsBtn.setButtonText("SCANNING...");
+
+        juce::Component::SafePointer<TyrosArrangerEditor> safeThis(this);
+        juce::Thread::launch([safeThis]() {
+            if (safeThis == nullptr) return;
+            safeThis->processor.scanDefaultVst3Plugins();
+            juce::MessageManager::callAsync([safeThis]() {
+                if (safeThis == nullptr) return;
+                safeThis->scanPluginsBtn.setEnabled(true);
+                safeThis->scanPluginsBtn.setButtonText("SCAN VST3");
+                juce::String msg = "Znaleziono pluginow VST3: " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
+                if (safeThis->processor.lastPluginError.isNotEmpty()) {
+                    msg += "\nUwaga: " + safeThis->processor.lastPluginError;
+                }
+                juce::AlertWindow::showMessageBoxAsync(
+                    juce::MessageBoxIconType::InfoIcon,
+                    "Skanowanie VST3",
+                    msg
+                );
+            });
+        });
     };
 
     static const char* secNames[12] = {
@@ -164,8 +179,13 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
         addAndMakeVisible(sectionButtons[i]);
     }
 
+    static const char* trackNames[16] = {
+        "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8",
+        "RHY2", "DRUM", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
+    };
+
     for (int i = 0; i < 16; ++i) {
-        muteButtons[i].setButtonText(i == 9 ? "D10" : ("T" + juce::String(i + 1)));
+        muteButtons[i].setButtonText(trackNames[i]);
         muteButtons[i].setToggleState(processor.tracks[i].muted.load(), juce::dontSendNotification);
         muteButtons[i].onClick = [this, i]() {
             processor.tracks[i].muted.store(muteButtons[i].getToggleState());
@@ -222,8 +242,18 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
             } else if (result >= 100) {
                 int idx = result - 100;
                 auto desc = processor.knownPlugins.getType(idx);
-                if (desc != nullptr && processor.loadPluginForTrack(trackIndex, *desc)) {
-                    pluginSelectButtons[trackIndex].setButtonText(desc->name);
+                if (desc != nullptr) {
+                    if (processor.loadPluginForTrack(trackIndex, *desc)) {
+                        pluginSelectButtons[trackIndex].setButtonText(desc->name);
+                    } else {
+                        juce::AlertWindow::showMessageBoxAsync(
+                            juce::MessageBoxIconType::WarningIcon,
+                            "Blad wczytania VST3",
+                            processor.lastPluginError.isNotEmpty()
+                                ? processor.lastPluginError
+                                : ("Nie udalo sie zaladowac wtyczki: " + desc->name)
+                        );
+                    }
                 }
             }
         });
@@ -231,18 +261,18 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
 
 juce::String TyrosArrangerEditor::getSectionName(SectionType s) const {
     switch (s) {
-        case SectionType::Intro1: return "INTRO 1";
-        case SectionType::Intro2: return "INTRO 2";
-        case SectionType::MainA:  return "VARIATION 1 (A)";
-        case SectionType::MainB:  return "VARIATION 2 (B)";
-        case SectionType::MainC:  return "VARIATION 3 (C)";
-        case SectionType::MainD:  return "VARIATION 4 (D)";
-        case SectionType::FillA:  return "FILL 1 (A)";
-        case SectionType::FillB:  return "FILL 2 (B)";
-        case SectionType::FillC:  return "FILL 3 (C)";
-        case SectionType::FillD:  return "FILL 4 (D)";
-        case SectionType::Outro1: return "ENDING 1";
-        case SectionType::Outro2: return "ENDING 2";
+        case SectionType::Intro1: return "INTRO 1 (A)";
+        case SectionType::Intro2: return "INTRO 2 (B)";
+        case SectionType::MainA:  return "MAIN A";
+        case SectionType::MainB:  return "MAIN B";
+        case SectionType::MainC:  return "MAIN C";
+        case SectionType::MainD:  return "MAIN D";
+        case SectionType::FillA:  return "FILL IN AA";
+        case SectionType::FillB:  return "FILL IN BB";
+        case SectionType::FillC:  return "FILL IN CC";
+        case SectionType::FillD:  return "FILL IN DD";
+        case SectionType::Outro1: return "ENDING A";
+        case SectionType::Outro2: return "ENDING B";
         default: return "-";
     }
 }
@@ -313,7 +343,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
-    g.drawText("Pa1000", 36, 24, 160, 34, juce::Justification::left);
+    g.drawText("TYROS / PA", 36, 24, 180, 34, juce::Justification::left);
     g.setColour(juce::Colour(0xffff8c24));
     g.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
     g.drawText("ARRANGER STYLE ENGINE", 36, 56, 210, 16, juce::Justification::left);
@@ -322,7 +352,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.fillRoundedRectangle(32.0f, 368.0f, static_cast<float>(getWidth()) - 64.0f, 222.0f, 6.0f);
     g.setColour(juce::Colour(0xffff8c24));
     g.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
-    g.drawText("16 INDEPENDENT TRACKS (SELECT VST3 PLUGIN PER TRACK OR INT | CH10 = DRUMS)", 44, 374, 620, 18, juce::Justification::left);
+    g.drawText("16 TRACKS (TYROS CH9-16: RHY2/DRUM/BASS/CHD1/CHD2/PAD/PHR1/PHR2 | VST3 PER TRACK)", 44, 374, 860, 18, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
@@ -336,7 +366,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.fillRect(disp.getX(), disp.getY(), disp.getWidth(), 24.0f);
     g.setColour(juce::Colours::black);
     g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
-    g.drawText("STYLE PLAY  |  " + juce::String(processor.isPlaying.load() ? "PLAY" : "STOP"),
+    g.drawText("TYROS STYLE  |  " + juce::String(processor.isPlaying.load() ? "PLAY" : "STOP"),
                disp.getX() + 10.0f, disp.getY(), 240.0f, 24.0f, juce::Justification::left);
     g.drawText("BPM: " + juce::String(static_cast<int>(processor.tempoBPM.load())),
                disp.getRight() - 110.0f, disp.getY(), 100.0f, 24.0f, juce::Justification::right);
@@ -362,7 +392,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VST3 Hosted: " + juce::String(processor.knownPlugins.getNumTypes()) +
+               " | VST3: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
                disp.getX() + 12.0f, disp.getBottom() - 28.0f, 436.0f, 20.0f, juce::Justification::left);
 }
