@@ -46,6 +46,143 @@ TyrosArrangerProcessor::~TyrosArrangerProcessor() {
     clearAllHostedPlugins();
 }
 
+
+void TyrosArrangerProcessor::getStateInformation(juce::MemoryBlock& destData) {
+    // Studio One calls this when saving the song/state. Store the complete
+    // arranger setup and each hosted instrument's own serialized state.
+    juce::XmlElement root("TYROS_ARRANGER_STATE");
+    root.setAttribute("version", 1);
+    root.setAttribute("tempo", tempoBPM.load());
+    root.setAttribute("splitPoint", splitPoint.load());
+    root.setAttribute("liveInputTrack", liveInputTrack.load());
+    root.setAttribute("autoFill", autoFillIn.load());
+    root.setAttribute("dawSync", dawSync.load());
+    root.setAttribute("startMode", arrangerStartMode.load());
+    root.setAttribute("styleName", loadedStyleName);
+    root.setAttribute("stylePath", loadedStylePath);
+
+    {
+        const juce::ScopedLock pluginGuard(pluginInstanceLock);
+        for (int i = 0; i < 16; ++i) {
+            auto* track = root.createNewChildElement("TRACK");
+            track->setAttribute("index", i);
+            track->setAttribute("volume", tracks[i].volume.load());
+            track->setAttribute("muted", tracks[i].muted.load());
+            track->setAttribute("solo", tracks[i].solo.load());
+            track->setAttribute("octaveTranspose", tracks[i].octaveTranspose.load());
+            track->setAttribute("recordArmed", tracks[i].recordArmed.load());
+            if (tracks[i].pluginInstance != nullptr) {
+                auto* hosted = track->createNewChildElement("HOSTED_PLUGIN");
+                hosted->setAttribute("name", tracks[i].hostedPluginName);
+                std::unique_ptr<juce::XmlElement> descriptionXml(
+                    tracks[i].pluginInstance->getPluginDescription().createXml());
+                if (descriptionXml != nullptr)
+                    hosted->addChildElement(descriptionXml.release());
+                juce::MemoryBlock pluginState;
+                tracks[i].pluginInstance->getStateInformation(pluginState);
+                hosted->setAttribute("state", pluginState.toBase64Encoding());
+            }
+        }
+    }
+
+    copyXmlToBinary(root, destData);
+}
+
+void TyrosArrangerProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
+
+    std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
+    if (xml == nullptr || !xml->hasTagName("TYROS_ARRANGER_STATE"))
+        return;
+
+    tempoBPM.store(juce::jlimit(30.0, 300.0, xml->getDoubleAttribute("tempo", 120.0)));
+    splitPoint.store(juce::jlimit(0, 127, xml->getIntAttribute("splitPoint", 60)));
+    liveInputTrack.store(juce::jlimit(0, 15, xml->getIntAttribute("liveInputTrack", 0)));
+    autoFillIn.store(xml->getBoolAttribute("autoFill", true));
+    dawSync.store(xml->getBoolAttribute("dawSync", false));
+    arrangerStartMode.store(juce::jlimit(0, 2, xml->getIntAttribute("startMode", 0)));
+    loadedStyleName = xml->getStringAttribute("styleName", "Brak (uzyj importu .sty)");
+    loadedStylePath = xml->getStringAttribute("stylePath", {});
+
+    // Re-load the style from its original file path when it is still available.
+    if (loadedStylePath.isNotEmpty()) {
+        const juce::File styleFile(loadedStylePath);
+        if (styleFile.existsAsFile())
+            styParser.loadFromFile(styleFile);
+    }
+
+    for (auto* track : xml->getChildIterator()) {
+        if (!track->hasTagName("TRACK"))
+            continue;
+        const int index = track->getIntAttribute("index", -1);
+        if (index < 0 || index >= 16)
+            continue;
+        tracks[index].volume.store(juce::jlimit(0.0f, 1.0f, (float)track->getDoubleAttribute("volume", 0.75)));
+        tracks[index].muted.store(track->getBoolAttribute("muted", false));
+        tracks[index].solo.store(track->getBoolAttribute("solo", false));
+        const int transpose = track->getIntAttribute("octaveTranspose", 0);
+        tracks[index].octaveTranspose.store(transpose <= -12 ? -12 : (transpose >= 12 ? 12 : 0));
+        tracks[index].recordArmed.store(track->getBoolAttribute("recordArmed", false));
+
+        auto* hosted = track->getChildByName("HOSTED_PLUGIN");
+        auto* descXml = hosted != nullptr ? hosted->getChildByName("PLUGIN" ) : nullptr;
+        if (hosted == nullptr || descXml == nullptr)
+            continue;
+
+        juce::PluginDescription description;
+        if (!description.loadFromXml(*descXml) || !isInstrumentPlugin(description))
+            continue;
+        const juce::String encodedState = hosted->getStringAttribute("state");
+        const juce::String savedName = hosted->getStringAttribute("name", description.name);
+
+        bool expected = false;
+        if (!pluginLoading[static_cast<size_t>(index)].compare_exchange_strong(expected, true))
+            continue;
+
+        pluginLoadThread.addJob(new LambdaThreadPoolJob(
+            [this, index, description, encodedState, savedName]() {
+                juce::String error;
+                std::unique_ptr<juce::AudioPluginInstance> instance;
+                const double sr = currentSampleRate > 1000.0 ? currentSampleRate : 44100.0;
+                const int bs = currentBlockSize > 16 ? currentBlockSize : 512;
+                try {
+                    const juce::ScopedLock formatGuard(pluginLoadLock);
+                    instance = pluginFormatManager.createPluginInstance(description, sr, bs, error);
+                } catch (...) {
+                    error = "Wyjatek podczas odtwarzania stanu instrumentu: " + description.name;
+                }
+                if (instance != nullptr) {
+                    try {
+                        instance->prepareToPlay(sr, bs);
+                        juce::MemoryBlock pluginState;
+                        if (encodedState.isNotEmpty() && pluginState.fromBase64Encoding(encodedState))
+                            instance->setStateInformation(pluginState.getData(), (int)pluginState.getSize());
+                    } catch (...) {
+                        instance->releaseResources();
+                        instance.reset();
+                    }
+                }
+                if (instance != nullptr) {
+                    std::unique_ptr<juce::AudioPluginInstance> previous;
+                    {
+                        const juce::ScopedLock pluginGuard(pluginInstanceLock);
+                        previous = std::move(tracks[index].pluginInstance);
+                        tracks[index].pluginInstance = std::move(instance);
+                        tracks[index].hostedPluginName = savedName;
+                    }
+                    if (previous != nullptr) {
+                        previous->releaseResources();
+                        previous.reset();
+                    }
+                } else {
+                    lastPluginError = "Nie udalo sie odtworzyc instrumentu " + description.name + ": " + error;
+                }
+                pluginLoading[static_cast<size_t>(index)].store(false);
+            }), true);
+    }
+}
+
 bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& desc) {
     // Use JUCE's explicit instrument flag. Category-name heuristics can
     // accidentally classify audio effects (for example, instrument effects)

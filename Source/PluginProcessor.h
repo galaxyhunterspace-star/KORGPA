@@ -48,8 +48,8 @@ public:
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
 
-    void getStateInformation(juce::MemoryBlock&) override {}
-    void setStateInformation(const void*, int) override {}
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
 
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
@@ -106,6 +106,7 @@ public:
     void handleVirtualKeyNote(int midiNote, bool isDown);
 
     juce::String loadedStyleName = "Brak (uzyj importu .sty)";
+    juce::String loadedStylePath;
 
 private:
     double currentSampleRate = 44100.0;

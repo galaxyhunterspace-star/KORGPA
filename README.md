@@ -90,3 +90,14 @@ metallic highlights and active-state illumination.
 
 ### Draggable keyboard split marker
 The rotary split-point control has been replaced with a triangular draggable marker directly above the five-octave keyboard. Drag it horizontally to set the first right-hand note. The split note is displayed next to the marker, and the marker follows the keyboard panel when it is moved or resized.
+
+
+## UI layout update – 16-track single row
+
+- The 16 mixer channels are now laid out in one continuous horizontal row instead of two banks of eight.
+- The mixer panel spans the available horizontal workspace; each channel strip contains its track name, SOLO/MUTE, octave transpose, vertical fader, signal meter and instrument selector.
+- INTRO, VARIATION, FILL and ENDING section buttons are laid out in one responsive row. Their widths and heights are calculated from the actual section-panel dimensions, without the previous fixed minimum width that prevented them from shrinking.
+- TextButton font size now adapts to button height, so labels shrink with the controls.
+- The default panel positions and minimum resize bounds were updated to support the new layout.
+
+The archive contains source code. A Windows MSBuild/VST3 compilation has not been performed in this environment.
