@@ -33,14 +33,10 @@ bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& d
 }
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
-    std::vector<juce::PluginDescription> toRemove;
-    for (const auto& desc : knownPlugins) {
-        if (!isInstrumentPlugin(desc)) {
-            toRemove.push_back(desc);
-        }
-    }
-    for (const auto& desc : toRemove) {
-        knownPlugins.removeType(desc);
+    // getTypes() zwraca kopie listy, wiec mozna bezpiecznie usuwac w petli
+    for (const auto& desc : knownPlugins.getTypes()) {
+        if (!isInstrumentPlugin(desc))
+            knownPlugins.removeType(desc);
     }
 }
 
