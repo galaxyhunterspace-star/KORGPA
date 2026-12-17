@@ -4,6 +4,8 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 enum class SectionType {
     Intro1, Intro2,
@@ -37,45 +39,79 @@ public:
             return false;
         }
 
-        juce::FileInputStream stream(file);
-        if (!stream.openedOk()) {
-            lastDiagnostic = "Nie mozna otworzyc pliku";
+        // Yamaha SFF1 files contain a standard MIDI (SMF) stream followed
+        // by Yamaha-specific chunks such as CASM. JUCE's MidiFile reader
+        // expects the SMF portion only, so bound the input to the declared
+        // MTrk chunks instead of passing the complete .sty file.
+        juce::MemoryBlock rawData;
+        if (!file.loadFileAsData(rawData)) {
+            lastDiagnostic = "Nie mozna odczytac pliku";
             return false;
         }
 
-        juce::MidiFile midiFile;
-        bool readOk = midiFile.readFrom(stream);
-        juce::String headerNote;
+        const auto* bytes = static_cast<const uint8_t*>(rawData.getData());
+        const size_t dataSize = rawData.getSize();
 
-        if (!readOk) {
-            const juce::int64 totalSize = stream.getTotalLength();
-            const juce::int64 searchLimit = std::min<juce::int64>(totalSize, 262144);
-            stream.setPosition(0);
+        auto readBE32 = [bytes](size_t pos) -> uint32_t {
+            return (static_cast<uint32_t>(bytes[pos]) << 24)
+                 | (static_cast<uint32_t>(bytes[pos + 1]) << 16)
+                 | (static_cast<uint32_t>(bytes[pos + 2]) << 8)
+                 | static_cast<uint32_t>(bytes[pos + 3]);
+        };
+        auto readBE16 = [bytes](size_t pos) -> uint16_t {
+            return static_cast<uint16_t>((static_cast<uint16_t>(bytes[pos]) << 8)
+                                       | static_cast<uint16_t>(bytes[pos + 1]));
+        };
 
-            juce::MemoryBlock rawBuf;
-            rawBuf.setSize(static_cast<size_t>(std::max<juce::int64>(0, searchLimit)));
-            const size_t bytesRead = stream.read(rawBuf.getData(), static_cast<int>(rawBuf.getSize()));
-            const auto* bytes = static_cast<const uint8_t*>(rawBuf.getData());
-
-            juce::int64 mthdOffset = -1;
-            for (size_t i = 0; i + 4 <= bytesRead; ++i) {
-                if (bytes[i] == 'M' && bytes[i + 1] == 'T' && bytes[i + 2] == 'h' && bytes[i + 3] == 'd') {
-                    mthdOffset = static_cast<juce::int64>(i);
-                    break;
-                }
-            }
-
-            if (mthdOffset >= 0) {
-                stream.setPosition(mthdOffset);
-                readOk = midiFile.readFrom(stream);
-                headerNote = " [MThd@" + juce::String(mthdOffset) + "]";
-            }
-        }
-
-        if (!readOk) {
+        if (dataSize < 14 || std::memcmp(bytes, "MThd", 4) != 0) {
             lastDiagnostic = "Nieprawidlowy naglowek SMF/STY (brak naglowka MThd)";
             return false;
         }
+
+        const uint32_t headerLength = readBE32(4);
+        if (headerLength < 6 || headerLength > dataSize - 8) {
+            lastDiagnostic = "Nieprawidlowa dlugosc naglowka MIDI";
+            return false;
+        }
+
+        const uint16_t expectedTracks = readBE16(10);
+        if (expectedTracks == 0) {
+            lastDiagnostic = "Plik MIDI nie zawiera sciezek";
+            return false;
+        }
+
+        size_t chunkOffset = 8 + static_cast<size_t>(headerLength);
+        uint16_t foundTracks = 0;
+
+        while (foundTracks < expectedTracks) {
+            if (chunkOffset > dataSize || dataSize - chunkOffset < 8) {
+                lastDiagnostic = "Niekompletny naglowek sciezki MIDI";
+                return false;
+            }
+
+            const uint32_t chunkLength = readBE32(chunkOffset + 4);
+            const size_t payloadOffset = chunkOffset + 8;
+            if (static_cast<uint64_t>(chunkLength) > dataSize - payloadOffset) {
+                lastDiagnostic = "Niekompletna sciezka MIDI";
+                return false;
+            }
+
+            if (std::memcmp(bytes + chunkOffset, "MTrk", 4) == 0)
+                ++foundTracks;
+
+            chunkOffset = payloadOffset + static_cast<size_t>(chunkLength);
+        }
+
+        juce::MidiFile midiFile;
+        juce::MemoryInputStream midiStream(rawData.getData(), chunkOffset, false);
+        const bool readOk = midiFile.readFrom(midiStream);
+
+        if (!readOk) {
+            lastDiagnostic = "Nie udalo sie odczytac danych SMF z pliku STY";
+            return false;
+        }
+
+        juce::String headerNote = " [Yamaha SFF: czesc CASM pominieta podczas odczytu MIDI]";
 
         double tpq = static_cast<double>(midiFile.getTimeFormat());
         if (tpq <= 0.0) tpq = 480.0;

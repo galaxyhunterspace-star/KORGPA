@@ -203,6 +203,36 @@ void VstPathsOptionsWindow::closeButtonPressed() {
     setVisible(false);
 }
 
+HostedPluginEditorWindow::HostedPluginEditorWindow(juce::AudioPluginInstance& plugin)
+    : DocumentWindow(plugin.getName(), juce::Colours::darkgrey, DocumentWindow::allButtons)
+{
+    setUsingNativeTitleBar(true);
+    setResizable(true, true);
+    pluginEditor = plugin.createEditorIfNeeded();
+
+    if (pluginEditor != nullptr) {
+        setContentNonOwned(pluginEditor, true);
+        const int w = juce::jlimit(420, 1600, pluginEditor->getWidth());
+        const int h = juce::jlimit(300, 1200, pluginEditor->getHeight());
+        centreWithSize(w, h);
+        setVisible(true);
+        toFront(true);
+    }
+}
+
+HostedPluginEditorWindow::~HostedPluginEditorWindow()
+{
+    // Detach the non-owned editor before its AudioPluginInstance is released.
+    setContentNonOwned(nullptr, false);
+    pluginEditor = nullptr;
+}
+
+void HostedPluginEditorWindow::closeButtonPressed()
+{
+    // Keep the editor alive so it can be shown again from the track menu.
+    setVisible(false);
+}
+
 TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
@@ -335,6 +365,8 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
 }
 
 TyrosArrangerEditor::~TyrosArrangerEditor() {
+    for (auto& window : pluginEditorWindows)
+        window.reset();
     optionsWindow.reset();
     setLookAndFeel(nullptr);
     removeKeyListener(this);
@@ -373,57 +405,91 @@ void TyrosArrangerEditor::openVstOptionsDialog() {
     });
 }
 
+void TyrosArrangerEditor::openPluginEditorForTrack(int trackIndex) {
+    if (trackIndex < 0 || trackIndex >= static_cast<int>(processor.tracks.size()))
+        return;
+
+    auto* plugin = processor.tracks[trackIndex].pluginInstance.get();
+    if (plugin == nullptr)
+        return;
+
+    if (pluginEditorWindows[trackIndex] == nullptr)
+        pluginEditorWindows[trackIndex] = std::make_unique<HostedPluginEditorWindow>(*plugin);
+
+    auto& window = pluginEditorWindows[trackIndex];
+    if (!window->hasPluginEditor()) {
+        window.reset();
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon,
+            "Interfejs instrumentu",
+            "Ten instrument nie udostepnia wlasnego okna graficznego.");
+        return;
+    }
+
+    window->setVisible(true);
+    window->toFront(true);
+}
+
 void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
+    if (trackIndex < 0 || trackIndex >= static_cast<int>(processor.tracks.size()))
+        return;
+
     juce::PopupMenu menu;
-    menu.addItem(1, "Wbudowane brzmienie (INT)", true, processor.tracks[trackIndex].pluginInstance == nullptr);
+    const bool hasLoadedPlugin = processor.tracks[trackIndex].pluginInstance != nullptr;
+    menu.addItem(1, "Wbudowane brzmienie (INT)", true, !hasLoadedPlugin);
+    menu.addItem(3, "Otworz okno instrumentu / wybierz brzmienie", hasLoadedPlugin);
     menu.addSeparator();
 
+    std::vector<juce::PluginDescription> instrumentDescriptions;
     const int numTypes = processor.knownPlugins.getNumTypes();
     if (numTypes == 0) {
         menu.addItem(2, "Brak zeskanowanych instrumentow (kliknij SCAN VSTi)", false);
     } else {
-        int itemId = 100;
         for (auto* desc : processor.knownPlugins.getTypes()) {
-            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc)) {
-                ++itemId;
+            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc))
                 continue;
-            }
-            bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name &&
-                               processor.tracks[trackIndex].pluginInstance != nullptr);
-            juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
+
+            const bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name && hasLoadedPlugin);
+            const int itemId = 100 + static_cast<int>(instrumentDescriptions.size());
+            const juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
             menu.addItem(itemId, label, true, isSelected);
-            ++itemId;
+            instrumentDescriptions.push_back(*desc);
         }
     }
 
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginSelectButtons[trackIndex]),
-        [this, trackIndex](int result) {
+        [this, trackIndex, instrumentDescriptions = std::move(instrumentDescriptions)](int result) {
             if (result == 1) {
+                pluginEditorWindows[trackIndex].reset();
                 processor.clearPluginForTrack(trackIndex);
                 pluginSelectButtons[trackIndex].setButtonText("INT");
-            } else if (result >= 100) {
-                int targetId = result - 100;
-                int currentIdx = 0;
-                for (auto* desc : processor.knownPlugins.getTypes()) {
-                    if (desc == nullptr) {
-                        ++currentIdx;
-                        continue;
-                    }
-                    if (currentIdx == targetId) {
-                        if (processor.loadPluginForTrack(trackIndex, *desc)) {
-                            pluginSelectButtons[trackIndex].setButtonText(desc->name);
-                        } else {
-                            juce::AlertWindow::showMessageBoxAsync(
-                                juce::MessageBoxIconType::WarningIcon,
-                                "Blad wczytania instrumentu",
-                                processor.lastPluginError.isNotEmpty()
-                                    ? processor.lastPluginError
-                                    : ("Nie udalo sie zaladowac instrumentu: " + desc->name)
-                            );
-                        }
-                        break;
-                    }
-                    ++currentIdx;
+                return;
+            }
+
+            if (result == 3) {
+                openPluginEditorForTrack(trackIndex);
+                return;
+            }
+
+            if (result >= 100) {
+                const int targetIndex = result - 100;
+                if (targetIndex < 0 || targetIndex >= static_cast<int>(instrumentDescriptions.size()))
+                    return;
+
+                const auto& desc = instrumentDescriptions[static_cast<size_t>(targetIndex)];
+                // Close the old UI before the old plug-in instance is destroyed.
+                pluginEditorWindows[trackIndex].reset();
+
+                if (processor.loadPluginForTrack(trackIndex, desc)) {
+                    pluginSelectButtons[trackIndex].setButtonText(desc.name);
+                    openPluginEditorForTrack(trackIndex);
+                } else {
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::MessageBoxIconType::WarningIcon,
+                        "Blad wczytania instrumentu",
+                        processor.lastPluginError.isNotEmpty()
+                            ? processor.lastPluginError
+                            : ("Nie udalo sie zaladowac instrumentu: " + desc.name));
                 }
             }
         });

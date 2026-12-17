@@ -68,6 +68,19 @@ private:
     std::unique_ptr<ContentComponent> content;
 };
 
+// Hosts the plug-in's own editor in a separate top-level window.
+// The editor component is owned by AudioPluginInstance, not by this window.
+class HostedPluginEditorWindow : public juce::DocumentWindow {
+public:
+    explicit HostedPluginEditorWindow(juce::AudioPluginInstance& plugin);
+    ~HostedPluginEditorWindow() override;
+    void closeButtonPressed() override;
+    bool hasPluginEditor() const { return pluginEditor != nullptr; }
+
+private:
+    juce::AudioProcessorEditor* pluginEditor = nullptr;
+};
+
 class TyrosArrangerEditor : public juce::AudioProcessorEditor,
                             public juce::KeyListener,
                             private juce::Timer {
@@ -86,6 +99,7 @@ private:
     void triggerAsyncScan();
     void openVstOptionsDialog();
     void openPluginMenuForTrack(int trackIndex);
+    void openPluginEditorForTrack(int trackIndex);
     int mapComputerKeyToNote(int keyCode) const;
     juce::String getSectionName(SectionType s) const;
 
@@ -112,6 +126,7 @@ private:
     std::set<int> pressedKeys;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<VstPathsOptionsWindow> optionsWindow;
+    std::array<std::unique_ptr<HostedPluginEditorWindow>, 16> pluginEditorWindows;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TyrosArrangerEditor)
 };

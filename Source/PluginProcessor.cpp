@@ -22,14 +22,10 @@ TyrosArrangerProcessor::~TyrosArrangerProcessor() {
 }
 
 bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& desc) {
-    if (desc.isInstrument)
-        return true;
-
-    const auto cat = desc.category.toLowerCase();
-    if (cat.contains("instrument") || cat.contains("synth") || cat.contains("sampler") || cat.contains("drum"))
-        return true;
-
-    return false;
+    // Use JUCE's explicit instrument flag. Category-name heuristics can
+    // accidentally classify audio effects (for example, instrument effects)
+    // as playable MIDI instruments.
+    return desc.isInstrument;
 }
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
