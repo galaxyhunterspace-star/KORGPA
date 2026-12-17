@@ -327,7 +327,7 @@ SplitPointMarker::SplitPointMarker(std::function<void(int)> changed)
     : onChanged(std::move(changed))
 {
     setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
-    setTooltip("Przeciągnij znacznik, aby ustawić granicę lewej i prawej ręki");
+    // Custom juce::Component has no setTooltip(); the resize cursor indicates drag behavior.
 }
 
 void SplitPointMarker::setSplitPoint(int midiNote)
