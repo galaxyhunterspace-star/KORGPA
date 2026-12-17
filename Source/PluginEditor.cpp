@@ -467,6 +467,17 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
         processor.setPlaying(!processor.isPlaying.load());
     };
 
+    // Select whether arranger playback starts from the left-hand keyboard
+    // area (below SPLIT) or only from the dedicated START / STOP button.
+    startModeSelector.addItem("START: BUTTON", 1);
+    startModeSelector.addItem("START: KEYBOARD", 2);
+    startModeSelector.setSelectedId(processor.startOnKeyboard.load() ? 2 : 1, juce::dontSendNotification);
+    startModeSelector.setTooltip("Choose how style playback is started. Keyboard mode uses the left-hand chord area.");
+    startModeSelector.onChange = [this]() {
+        processor.startOnKeyboard.store(startModeSelector.getSelectedId() == 2);
+    };
+    addAndMakeVisible(startModeSelector);
+
     tempoSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     tempoSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 18);
     tempoSlider.setRange(40.0, 240.0, 1.0);
@@ -1047,7 +1058,9 @@ void TyrosArrangerEditor::resized() {
         muteButtons[i].setBounds(mixer(x+30,y+15,30,16)); volSliders[i].setBounds(mixer(x+5,y+33,42,48));
         pluginSelectButtons[i].setBounds(mixer(x,y+82,60,17)); }
     tempoLabel.setBounds(right(1312,66,76,14)); tempoSlider.setBounds(right(1308,82,82,82));
-    startStopBtn.setBounds(right(1398,88,78,42)); liveTrackSelector.setTooltip("Select MIDI input track");
+    startStopBtn.setBounds(right(1398,88,112,42));
+    startModeSelector.setBounds(right(1394,145,166,24));
+    liveTrackSelector.setTooltip("Select MIDI input track");
     for(int i=0;i<12;++i){int row=i/6,col=i%6; sectionButtons[i].setBounds(sections(420+col*126,310+row*34,116,28));}
     pianoKeyboard.setBounds(keys(34,492,1532,158));
     for(int i=0;i<6;++i){ auto r=panelBounds[static_cast<size_t>(i)];

@@ -16,3 +16,12 @@ Build using the repository's existing GitHub Actions workflow or:
 cmake --build build --config Release --target TyrosArrangerVST_VST3
 
 Source archive only; Windows/MSBuild compilation has not been run here.
+
+Arranger start trigger
+----------------------
+The right-side START mode selector offers:
+- START: BUTTON (default): style playback starts with START / STOP.
+- START: KEYBOARD: the first left-hand key press below the SPLIT point starts
+  style playback automatically. Right-hand melody notes do not trigger start.
+The START / STOP button remains available in either mode, and DAW MIDI Start
+continues to work when DAW SYNC is enabled.

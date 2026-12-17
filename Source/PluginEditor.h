@@ -151,6 +151,7 @@ private:
     Pa1000LookAndFeel paLookAndFeel;
 
     juce::TextButton startStopBtn{"START / STOP"};
+    juce::ComboBox startModeSelector;
     juce::Slider tempoSlider;
     juce::Label tempoLabel{"tempoLabel", "TEMPO"};
     juce::Slider splitSlider;

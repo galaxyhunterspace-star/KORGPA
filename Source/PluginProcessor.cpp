@@ -560,6 +560,11 @@ void TyrosArrangerProcessor::requestSection(SectionType next) {
 }
 
 void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
+    // Optional arranger start trigger: only a new left-hand key press starts
+    // playback. Right-hand melody notes never start the style.
+    if (isDown && midiNote < splitPoint.load() && startOnKeyboard.load() && !isPlaying.load())
+        setPlaying(true);
+
     // The on-screen keyboard spans both hands. Notes at/above the split point
     // are live right-hand performance notes, not chord-detection input.
     if (midiNote >= splitPoint.load()) {
