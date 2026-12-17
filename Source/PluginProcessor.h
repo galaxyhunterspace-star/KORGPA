@@ -7,6 +7,7 @@
 #include <set>
 #include <vector>
 #include <memory>
+#include <functional>
 
 struct HostedTrackSlot {
     std::atomic<bool> muted{false};
@@ -62,7 +63,9 @@ public:
     static bool isInstrumentPlugin(const juce::PluginDescription& desc);
     void filterKnownPluginsToInstrumentsOnly();
     void scanDefaultVst3Plugins();
-    bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
+    bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc,
+                            std::function<void(bool, juce::String)> completion = {});
+    bool isPluginLoadingForTrack(int trackIndex) const;
     void clearPluginForTrack(int trackIndex);
     void clearAllHostedPlugins();
     bool exportRecordedMidi(int trackIndex, const juce::File& destination);
@@ -101,7 +104,10 @@ private:
 
     std::set<int> heldLeftHandNotes;
     juce::CriticalSection stateLock;
+    juce::CriticalSection pluginInstanceLock;
     juce::CriticalSection pluginLoadLock;
+    juce::ThreadPool pluginLoadThread{ 1 };
+    std::array<std::atomic<bool>, 16> pluginLoading{};
 
     struct SynthVoice {
         bool active = false;

@@ -24,3 +24,14 @@ Build with the GitHub Actions workflow in `.github/workflows/build.yml` or confi
 - Left-hand chord recognition remains active independently of REC ARM and controls arranger transposition.
 
 The plug-in receives MIDI from its host. In a DAW, make sure the MIDI track is routed to Tyros Arranger and that input monitoring is enabled. Standalone MIDI-device routing depends on the JUCE standalone wrapper/device configuration and has not been validated in this build environment.
+
+### Asynchronous instrument loading
+
+VST3 instrument creation and `prepareToPlay()` are performed on a dedicated background worker, not on the DAW/editor message thread. The audio callback uses a short-lived instance-lifetime lock while processing or replacing an instrument, preventing an instance from being destroyed while it is in use. The instrument is assigned to its track when initialization completes. Its optional graphical editor is opened separately by the track menu, so a faulty or slow plug-in editor does not block the instrument-loading operation.
+
+## Piano keyboard and resizable interface
+
+- The editor includes an interactive five-octave on-screen MIDI keyboard covering C2-C7.
+- Pressing or dragging across keys sends MIDI note-on/note-off events through the arranger's existing live-input path.
+- The complete interface can be resized smoothly. Its original layout proportions are preserved, and all controls, track strips, display elements, and the piano keyboard scale together.
+- The editor keeps a fixed aspect ratio so the controls do not become stretched or distorted.

@@ -81,6 +81,23 @@ private:
     juce::AudioProcessorEditor* pluginEditor = nullptr;
 };
 
+
+// Five-octave on-screen MIDI keyboard (C2-C7).
+class FiveOctaveKeyboard : public juce::Component {
+public:
+    explicit FiveOctaveKeyboard(std::function<void(int, bool)> noteCallback);
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+private:
+    int getNoteAt(juce::Point<float> position) const;
+    void updateHeldNote(int newNote);
+    std::function<void(int, bool)> callback;
+    int heldNote = -1;
+};
+
 class TyrosArrangerEditor : public juce::AudioProcessorEditor,
                             public juce::KeyListener,
                             private juce::Timer {
@@ -120,6 +137,7 @@ private:
     juce::Label liveTrackLabel{"liveTrackLabel", "LIVE MIDI TRACK"};
     juce::ToggleButton recordArmBtn{"REC ARM"};
     juce::TextButton exportMidiBtn{"EXPORT MIDI"};
+    FiveOctaveKeyboard pianoKeyboard;
 
     std::array<juce::TextButton, 12> sectionButtons;
 

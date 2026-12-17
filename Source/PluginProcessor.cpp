@@ -19,6 +19,8 @@ TyrosArrangerProcessor::TyrosArrangerProcessor()
 }
 
 TyrosArrangerProcessor::~TyrosArrangerProcessor() {
+    // Wait for any in-flight factory call before destroying processor state.
+    pluginLoadThread.removeAllJobs(true, -1);
     clearAllHostedPlugins();
 }
 
@@ -117,8 +119,11 @@ void TyrosArrangerProcessor::releaseResources() {
     for (int i = 0; i < 16; ++i) {
         std::unique_ptr<juce::AudioPluginInstance> toRelease;
         {
-            const juce::ScopedLock sl(stateLock);
+            const juce::ScopedLock pluginGuard(pluginInstanceLock);
             toRelease = std::move(tracks[i].pluginInstance);
+        }
+        {
+            const juce::ScopedLock sl(stateLock);
             tracks[i].pendingMidi.clear();
         }
         if (toRelease != nullptr) {
@@ -309,52 +314,78 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     isScanningPlugins.store(false);
 }
 
-bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc) {
+bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc,
+                                                   std::function<void(bool, juce::String)> completion) {
     if (trackIndex < 0 || trackIndex >= 16) return false;
     if (!isInstrumentPlugin(desc)) {
-        lastPluginError = "Dozwolone sa wylacznie instrumenty VST3 / VSTi (.dll): " + desc.name;
+        lastPluginError = "Dozwolone sa wylacznie instrumenty VST3 / VSTi: " + desc.name;
         return false;
     }
 
-    const juce::ScopedLock loadGuard(pluginLoadLock);
-    const double sr = (currentSampleRate > 1000.0) ? currentSampleRate : 44100.0;
-    const int bs = (currentBlockSize > 16) ? currentBlockSize : 512;
-
-    juce::String errorMsg;
-    std::unique_ptr<juce::AudioPluginInstance> instance;
-
-    try {
-        instance = pluginFormatManager.createPluginInstance(desc, sr, bs, errorMsg);
-    } catch (...) {
-        lastPluginError = "Wyjatek podczas ladowania: " + desc.name;
+    bool expected = false;
+    if (!pluginLoading[static_cast<size_t>(trackIndex)].compare_exchange_strong(expected, true)) {
+        lastPluginError = "Instrument na tej sciezce jest juz w trakcie ladowania.";
         return false;
     }
 
-    if (instance == nullptr) {
-        lastPluginError = errorMsg.isNotEmpty() ? errorMsg : ("Nie udalo sie zaladowac: " + desc.name);
-        return false;
-    }
+    const auto description = desc;
+    pluginLoadThread.addJob([this, trackIndex, description, completion = std::move(completion)]() mutable {
+        juce::String errorMessage;
+        std::unique_ptr<juce::AudioPluginInstance> instance;
+        const double sr = (currentSampleRate > 1000.0) ? currentSampleRate : 44100.0;
+        const int bs = (currentBlockSize > 16) ? currentBlockSize : 512;
 
-    instance->enableAllBuses();
-    instance->setPlayConfigDetails(0, 2, sr, bs);
-    instance->prepareToPlay(sr, bs);
+        try {
+            // Plugin factories may block for several seconds; never run them on the UI thread.
+            const juce::ScopedLock formatGuard(pluginLoadLock);
+            instance = pluginFormatManager.createPluginInstance(description, sr, bs, errorMessage);
+        } catch (...) {
+            errorMessage = "Wyjatek podczas tworzenia instancji: " + description.name;
+        }
 
-    std::unique_ptr<juce::AudioPluginInstance> previous;
-    {
-        const juce::ScopedLock sl(stateLock);
-        previous = std::move(tracks[trackIndex].pluginInstance);
-        tracks[trackIndex].pluginInstance = std::move(instance);
-        tracks[trackIndex].hostedPluginName = desc.name;
-        tracks[trackIndex].pendingMidi.clear();
-    }
+        if (instance != nullptr) {
+            try {
+                instance->enableAllBuses();
+                instance->setPlayConfigDetails(0, 2, sr, bs);
+                instance->prepareToPlay(sr, bs);
+            } catch (...) {
+                errorMessage = "Blad inicjalizacji instrumentu: " + description.name;
+                instance.reset();
+            }
+        } else if (errorMessage.isEmpty()) {
+            errorMessage = "Nie udalo sie utworzyc instancji: " + description.name;
+        }
 
-    if (previous != nullptr) {
-        previous->releaseResources();
-        previous.reset();
-    }
+        std::unique_ptr<juce::AudioPluginInstance> previous;
+        const bool succeeded = (instance != nullptr);
+        if (succeeded) {
+            // The audio callback uses pluginInstanceLock while processing each instance,
+            // so the swap cannot destroy a plugin during processBlock.
+            const juce::ScopedLock pluginGuard(pluginInstanceLock);
+            previous = std::move(tracks[trackIndex].pluginInstance);
+            tracks[trackIndex].pluginInstance = std::move(instance);
+            tracks[trackIndex].hostedPluginName = description.name;
+        }
 
-    lastPluginError.clear();
-    return true;
+        if (previous != nullptr) {
+            previous->releaseResources();
+            previous.reset();
+        }
+
+        pluginLoading[static_cast<size_t>(trackIndex)].store(false);
+        if (completion) {
+            juce::MessageManager::callAsync([completion = std::move(completion), succeeded, errorMessage]() mutable {
+                completion(succeeded, errorMessage);
+            });
+        }
+    }, true);
+
+    return true; // Request accepted; completion is reported asynchronously.
+}
+
+bool TyrosArrangerProcessor::isPluginLoadingForTrack(int trackIndex) const {
+    return trackIndex >= 0 && trackIndex < 16
+        && pluginLoading[static_cast<size_t>(trackIndex)].load();
 }
 
 void TyrosArrangerProcessor::clearPluginForTrack(int trackIndex) {
@@ -362,9 +393,12 @@ void TyrosArrangerProcessor::clearPluginForTrack(int trackIndex) {
 
     std::unique_ptr<juce::AudioPluginInstance> previous;
     {
-        const juce::ScopedLock sl(stateLock);
+        const juce::ScopedLock pluginGuard(pluginInstanceLock);
         previous = std::move(tracks[trackIndex].pluginInstance);
         tracks[trackIndex].hostedPluginName = "INT";
+    }
+    {
+        const juce::ScopedLock sl(stateLock);
         tracks[trackIndex].pendingMidi.clear();
     }
 
@@ -414,7 +448,7 @@ void TyrosArrangerProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     currentBlockSize = samplesPerBlock;
     recordingTimeSeconds = 0.0;
 
-    const juce::ScopedLock sl(stateLock);
+    const juce::ScopedLock pluginGuard(pluginInstanceLock);
     for (auto& tr : tracks) {
         if (tr.pluginInstance != nullptr) {
             tr.pluginInstance->setPlayConfigDetails(0, 2, sampleRate, samplesPerBlock);
@@ -546,7 +580,7 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             handleVirtualKeyNote(msg.getNoteNumber(), msg.isNoteOn());
         } else if (msg.isNoteOnOrOff()) {
             auto& targetTrack = tracks[liveTrack];
-            if (targetTrack.recordArmed.load() && targetTrack.pluginInstance != nullptr) {
+            if (targetTrack.recordArmed.load()) {
                 targetTrack.pendingMidi.addEvent(msg, metadata.samplePosition);
                 const double eventTime = recordingTimeSeconds + metadata.samplePosition / juce::jmax(1.0, currentSampleRate);
                 const juce::ScopedLock recordLock(stateLock);
@@ -598,6 +632,7 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                             int samplePos = juce::jlimit(0, std::max(0, numSamples - 1),
                                 static_cast<int>(((ev.beatOffset - prevMod) / std::max(1e-6, beatsPerBlock)) * numSamples));
 
+                            const juce::ScopedLock pluginGuard(pluginInstanceLock);
                             if (tr.pluginInstance != nullptr) {
                                 if (ev.message.isNoteOn()) {
                                     float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity() * tr.volume.load());
@@ -652,6 +687,7 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     juce::AudioBuffer<float> trackAudio(2, numSamples);
     for (int i = 0; i < 16; ++i) {
         auto& tr = tracks[i];
+        const juce::ScopedLock pluginUseGuard(pluginInstanceLock);
         if (tr.pluginInstance != nullptr) {
             trackAudio.clear();
             juce::MidiBuffer midiForBlock;
