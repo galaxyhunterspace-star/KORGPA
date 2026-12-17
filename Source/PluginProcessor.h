@@ -1,0 +1,97 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "ChordDetector.h"
+#include "StyParser.h"
+#include <array>
+#include <atomic>
+#include <set>
+#include <memory>
+
+struct HostedTrackSlot {
+    std::atomic<bool> muted{false};
+    std::atomic<float> volume{0.8f};
+    juce::String hostedPluginName{"INT"};
+    std::unique_ptr<juce::AudioPluginInstance> pluginInstance;
+    juce::MidiBuffer pendingMidi;
+};
+
+class TyrosArrangerProcessor : public juce::AudioProcessor {
+public:
+    TyrosArrangerProcessor();
+    ~TyrosArrangerProcessor() override = default;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "Tyros Arranger"; }
+
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*, int) override {}
+
+    // Hostowanie zewnętrznych pluginów VST3 dla każdej z 16 ścieżek
+    juce::AudioPluginFormatManager pluginFormatManager;
+    juce::KnownPluginList knownPlugins;
+    void scanDefaultVst3Plugins();
+    bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
+    void clearPluginForTrack(int trackIndex);
+
+    std::array<HostedTrackSlot, 16> tracks;
+    std::atomic<bool> isPlaying{false};
+    std::atomic<double> tempoBPM{120.0};
+    std::atomic<int> splitPoint{60};
+    std::atomic<bool> autoFillIn{true};
+    std::atomic<bool> dawSync{false};
+
+    SectionType currentSection = SectionType::MainA;
+    SectionType pendingSection = SectionType::MainA;
+    bool sectionChangePending = false;
+    bool playingFillBeforeNext = false;
+    SectionType postFillSection = SectionType::MainA;
+
+    ChordDetector chordDetector;
+    DetectedChord currentChord;
+    StyParser styParser;
+
+    void requestSection(SectionType next);
+    void setPlaying(bool play);
+    void handleVirtualKeyNote(int midiNote, bool isDown);
+
+    juce::String loadedStyleName = "Brak (uzyj importu .sty)";
+
+private:
+    double currentSampleRate = 44100.0;
+    int currentBlockSize = 512;
+    double currentBeat = 0.0;
+    int clockTickCounter = 0;
+
+    std::set<int> heldLeftHandNotes;
+    juce::CriticalSection stateLock;
+
+    struct SynthVoice {
+        bool active = false;
+        int note = 0;
+        int channel = 1;
+        double phase = 0.0;
+        float velocity = 0.0f;
+        float env = 0.0f;
+    };
+    std::array<SynthVoice, 32> voices;
+
+    void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
+    int transposeNoteSTT(int note, int channel) const;
+    void advanceSectionAtBarBoundary();
+};
