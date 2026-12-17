@@ -6,7 +6,7 @@
 TyrosArrangerProcessor::TyrosArrangerProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
-    juce::addDefaultFormatsToFormatManager(pluginFormatManager);
+    pluginFormatManager.addDefaultFormats();
 
     for (int i = 0; i < 16; ++i) {
         tracks[i].muted.store(false);

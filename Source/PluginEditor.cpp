@@ -53,7 +53,7 @@ void Pa1000LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& bu
                                            bool shouldDrawButtonAsDown) {
     auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
     bool isOn = button.getToggleState();
-    bool activeState = isOn || shouldDrawButtonAsDown || (button.getProperties()["activeSection"] == true);
+    bool activeState = isOn || shouldDrawButtonAsDown || static_cast<bool>(button.getProperties()["activeSection"]);
 
     juce::Colour base = juce::Colour(0xff26292e);
     if (activeState)
@@ -93,7 +93,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(tempoSlider);
 
-    tempoLabel.setFont(juce::Font(11.0f, juce::Font::bold));
+    tempoLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
     tempoLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff8c24));
     tempoLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(tempoLabel);
@@ -107,7 +107,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(splitSlider);
 
-    splitLabel.setFont(juce::Font(11.0f, juce::Font::bold));
+    splitLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
     splitLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff8c24));
     splitLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(splitLabel);
@@ -207,9 +207,10 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
     } else {
         for (int i = 0; i < numTypes; ++i) {
             auto desc = processor.knownPlugins.getType(i);
-            bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc.name &&
+            bool isSelected = (desc != nullptr &&
+                               processor.tracks[trackIndex].hostedPluginName == desc->name &&
                                processor.tracks[trackIndex].pluginInstance != nullptr);
-            menu.addItem(100 + i, desc.name, true, isSelected);
+            menu.addItem(100 + i, desc != nullptr ? desc->name : juce::String("Plugin"), true, isSelected);
         }
     }
 
@@ -221,8 +222,8 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
             } else if (result >= 100) {
                 int idx = result - 100;
                 auto desc = processor.knownPlugins.getType(idx);
-                if (processor.loadPluginForTrack(trackIndex, desc)) {
-                    pluginSelectButtons[trackIndex].setButtonText(desc.name);
+                if (desc != nullptr && processor.loadPluginForTrack(trackIndex, *desc)) {
+                    pluginSelectButtons[trackIndex].setButtonText(desc->name);
                 }
             }
         });
@@ -311,16 +312,16 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.drawRoundedRectangle(18.0f, 16.0f, static_cast<float>(getWidth()) - 36.0f, static_cast<float>(getHeight()) - 32.0f, 10.0f, 1.5f);
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(26.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
     g.drawText("Pa1000", 36, 24, 160, 34, juce::Justification::left);
     g.setColour(juce::Colour(0xffff8c24));
-    g.setFont(juce::Font(10.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
     g.drawText("ARRANGER STYLE ENGINE", 36, 56, 210, 16, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff1c1f24));
     g.fillRoundedRectangle(32.0f, 368.0f, static_cast<float>(getWidth()) - 64.0f, 222.0f, 6.0f);
     g.setColour(juce::Colour(0xffff8c24));
-    g.setFont(juce::Font(11.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
     g.drawText("16 INDEPENDENT TRACKS (SELECT VST3 PLUGIN PER TRACK OR INT | CH10 = DRUMS)", 44, 374, 620, 18, juce::Justification::left);
 }
 
@@ -334,32 +335,32 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colour(0xffff6a00));
     g.fillRect(disp.getX(), disp.getY(), disp.getWidth(), 24.0f);
     g.setColour(juce::Colours::black);
-    g.setFont(juce::Font(12.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
     g.drawText("STYLE PLAY  |  " + juce::String(processor.isPlaying.load() ? "PLAY" : "STOP"),
                disp.getX() + 10.0f, disp.getY(), 240.0f, 24.0f, juce::Justification::left);
     g.drawText("BPM: " + juce::String(static_cast<int>(processor.tempoBPM.load())),
                disp.getRight() - 110.0f, disp.getY(), 100.0f, 24.0f, juce::Justification::right);
 
     g.setColour(juce::Colour(0xffff9d3b));
-    g.setFont(juce::Font(12.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
     g.drawText("STYLE:", disp.getX() + 12.0f, disp.getY() + 34.0f, 70.0f, 18.0f, juce::Justification::left);
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(15.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(15.0f).withStyle("Bold")));
     g.drawText(processor.loadedStyleName, disp.getX() + 75.0f, disp.getY() + 32.0f, 370.0f, 22.0f, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff38b6ff));
-    g.setFont(juce::Font(13.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
     g.drawText("SECTION: " + getSectionName(processor.currentSection),
                disp.getX() + 12.0f, disp.getY() + 62.0f, 230.0f, 22.0f, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff00e676));
-    g.setFont(juce::Font(26.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
     g.drawText("CHORD: " + processor.currentChord.name,
                disp.getX() + 12.0f, disp.getY() + 94.0f, 436.0f, 36.0f, juce::Justification::left);
 
     g.setColour(juce::Colours::lightgrey);
-    g.setFont(juce::Font(11.0f));
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
                " | VST3 Hosted: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
