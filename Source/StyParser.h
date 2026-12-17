@@ -29,23 +29,25 @@ struct StyleSection {
 class StyParser {
 public:
     std::map<SectionType, StyleSection> sections;
-    // Initial MIDI voice setup found in the SMF portion of a style.
-    std::array<int, 16> programByChannel{};
-    std::array<int, 16> bankMsbByChannel{};
-    std::array<int, 16> bankLsbByChannel{};
     juce::String lastDiagnostic = "OK";
 
-    StyParser() {
-        programByChannel.fill(-1);
-        bankMsbByChannel.fill(0);
-        bankLsbByChannel.fill(0);
+    StyParser() = default;
+
+    // Voice-selection messages from a style must never change the user's
+    // selected instruments. Bank Select is filtered together with Program
+    // Change so a style cannot leave a pending bank selection in a VSTi/DAW.
+    static bool isPlaybackEvent(const juce::MidiMessage& msg) {
+        if (msg.isNoteOnOrOff())
+            return true;
+        if (msg.isController()) {
+            const int cc = msg.getControllerNumber();
+            return cc != 0 && cc != 32;
+        }
+        return false;
     }
 
     bool loadFromFile(const juce::File& file) {
         sections.clear();
-        programByChannel.fill(-1);
-        bankMsbByChannel.fill(0);
-        bankLsbByChannel.fill(0);
         lastDiagnostic = "OK";
 
         if (!file.existsAsFile()) {
@@ -127,25 +129,8 @@ public:
 
         juce::String headerNote = " [Yamaha SFF: czesc CASM pominieta podczas odczytu MIDI]";
 
-        // Read voice setup from the embedded Standard MIDI stream. These are
-        // useful defaults; Yamaha-specific CASM voice metadata is not decoded yet.
-        for (int t = 0; t < midiFile.getNumTracks(); ++t) {
-            const auto* track = midiFile.getTrack(t);
-            if (track == nullptr) continue;
-            for (int i = 0; i < track->getNumEvents(); ++i) {
-                const auto* holder = track->getEventPointer(i);
-                if (holder == nullptr) continue;
-                const auto& msg = holder->message;
-                const int ch = msg.getChannel();
-                if (ch < 1 || ch > 16) continue;
-                const auto ci = static_cast<size_t>(ch - 1);
-                if (msg.isProgramChange()) programByChannel[ci] = msg.getProgramChangeNumber();
-                else if (msg.isController() && msg.getControllerNumber() == 0)
-                    bankMsbByChannel[ci] = msg.getControllerValue();
-                else if (msg.isController() && msg.getControllerNumber() == 32)
-                    bankLsbByChannel[ci] = msg.getControllerValue();
-            }
-        }
+        // Program Change and Bank Select events are intentionally ignored.
+        // Track labels are fixed arranger-part names, independent of style data.
 
         double tpq = static_cast<double>(midiFile.getTimeFormat());
         if (tpq <= 0.0) tpq = 480.0;
@@ -188,7 +173,7 @@ public:
                         const auto& msg = holder->message;
                         int ch = msg.getChannel();
                         bool chMatch = (pass == 0) ? (ch >= 9 && ch <= 16) : (ch >= 1 && ch <= 16);
-                        if (chMatch && (msg.isNoteOnOrOff() || msg.isController() || msg.isProgramChange())) {
+                        if (chMatch && isPlaybackEvent(msg)) {
                             double beat = std::max(0.0, msg.getTimeStamp() / tpq);
                             fallbackSec.events.push_back({ beat, msg });
                             if (beat > maxBeat) maxBeat = beat;
@@ -232,7 +217,7 @@ public:
                     double beat = msg.getTimeStamp() / tpq;
                     int ch = msg.getChannel();
                     if (ch >= 1 && ch <= 16 && beat >= start && beat < end &&
-                        (msg.isNoteOnOrOff() || msg.isController() || msg.isProgramChange())) {
+                        isPlaybackEvent(msg)) {
                         sec.events.push_back({ beat - start, msg });
                     }
                 }
@@ -247,7 +232,7 @@ public:
                         if (holder == nullptr) continue;
                         const auto& msg = holder->message;
                         int ch = msg.getChannel();
-                        if (ch >= 1 && ch <= 16 && (msg.isNoteOnOrOff() || msg.isController())) {
+                        if (ch >= 1 && ch <= 16 && isPlaybackEvent(msg)) {
                             double b = std::fmod(std::max(0.0, msg.getTimeStamp() / tpq), sec.lengthInBeats);
                             sec.events.push_back({ b, msg });
                         }

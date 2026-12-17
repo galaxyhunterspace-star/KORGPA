@@ -38,6 +38,17 @@ public:
 
         static const char* noteNames[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 
+        // Single-finger arranger input: one key establishes a major chord
+        // whose root and bass are the played note. Without this case the
+        // detector only accepted three- and four-note chord shapes.
+        if (pitchClasses.size() == 1) {
+            result.root = *pitchClasses.begin();
+            result.bass = result.root;
+            result.valid = true;
+            result.name = juce::String(noteNames[result.root]);
+            return result;
+        }
+
         for (int root : pitchClasses) {
             for (const auto& p : patterns) {
                 bool match = true;

@@ -125,18 +125,10 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
 
     addAndMakeVisible(addVst2Btn);
     addAndMakeVisible(removeVst2Btn);
-    addAndMakeVisible(clearVst2BlacklistBtn);
     addAndMakeVisible(vst2ListBox);
-    const bool vst2Available = processor.isVst2HostingAvailable();
-    addVst2Btn.setEnabled(vst2Available);
-    removeVst2Btn.setEnabled(vst2Available);
-    clearVst2BlacklistBtn.setEnabled(vst2Available);
-    vst2ListBox.setEnabled(vst2Available);
-    if (!vst2Available) {
-        addVst2Btn.setButtonText("VST2 WYMAGA SDK");
-        removeVst2Btn.setButtonText("NIEDOSTEPNE");
-        clearVst2BlacklistBtn.setButtonText("NIEDOSTEPNE");
-    }
+    addVst2Btn.setEnabled(false);
+    removeVst2Btn.setEnabled(false);
+    vst2ListBox.setEnabled(false);
 
     rememberPluginsBtn.setToggleState(processor.isRememberingScannedPlugins(), juce::dontSendNotification);
     rememberPluginsBtn.onClick = [this]() {
@@ -165,14 +157,6 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
         }
     };
 
-    clearVst2BlacklistBtn.onClick = [this]() {
-        processor.clearVst2ScanBlacklist();
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::InfoIcon,
-            "Lista pominiętych VST2",
-            "Lista pominiętych DLL została wyczyszczona. Przy kolejnym skanowaniu moduły zostaną sprawdzone ponownie.");
-    };
-
     scanNowBtn.onClick = [this]() {
         ownerWindow.setVisible(false);
         if (scanCallback) scanCallback();
@@ -193,17 +177,9 @@ void VstPathsOptionsWindow::ContentComponent::refreshLists() {
 }
 
 void VstPathsOptionsWindow::ContentComponent::addFolder(bool forVst3) {
-    if (!forVst3 && !processor.isVst2HostingAvailable()) {
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::InfoIcon,
-            "VST2 DLL",
-            "Ta kompilacja nie zawiera hostingu VST2. Aby go aktywowac, potrzebny jest zewnetrzny, legalnie pozyskany VST2 SDK oraz kompilacja z opcja TYROS_ENABLE_VST2=ON.");
-        return;
-    }
-
     const juce::String title = forVst3
         ? "Wybierz folder z instrumentami VST3"
-        : "Wybierz folder z instrumentami VST2 (.DLL)";
+        : "Skanowanie VST2 DLL jest wyłączone. Dodaj folder VST3.";
 
     folderChooser = std::make_unique<juce::FileChooser>(title, juce::File{});
     folderChooser->launchAsync(
@@ -224,10 +200,7 @@ void VstPathsOptionsWindow::ContentComponent::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(0xff55b9e8));
     g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
     g.drawText("SCIEZKI INSTRUMENTOW VST3 (.vst3)", 16, 12, 580, 20, juce::Justification::left);
-    const auto vst2Heading = processor.isVst2HostingAvailable()
-        ? "SCIEZKI INSTRUMENTOW VST2 (.DLL)"
-        : "VST2 DLL — nieaktywne w tej kompilacji (brak SDK)";
-    g.drawText(vst2Heading, 16, 198, 580, 20, juce::Justification::left);
+    g.drawText("VST2 DLL (pomijane — skanowanie obejmuje wyłącznie VST3)", 16, 198, 580, 20, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff2a2f38));
     g.drawRect(16, 36, 588, 120);
@@ -239,9 +212,8 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
     removeVst3Btn.setBounds(218, 162, 195, 26);
     vst3ListBox.setBounds(17, 37, 586, 118);
 
-    addVst2Btn.setBounds(16, 348, 188, 26);
-    removeVst2Btn.setBounds(211, 348, 180, 26);
-    clearVst2BlacklistBtn.setBounds(398, 348, 206, 26);
+    addVst2Btn.setBounds(16, 348, 215, 26);
+    removeVst2Btn.setBounds(238, 348, 195, 26);
     vst2ListBox.setBounds(17, 223, 586, 118);
 
     rememberPluginsBtn.setBounds(16, 382, 330, 28);
@@ -250,7 +222,7 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
 }
 
 VstPathsOptionsWindow::VstPathsOptionsWindow(TyrosArrangerProcessor& proc, std::function<void()> onScanRequested)
-    : DocumentWindow("Opcje skanowania instrumentow VST3 / VST2",
+    : DocumentWindow("Opcje skanowania instrumentow VST3 (bezpieczny tryb)",
                      juce::Colour(0xff16191e),
                      DocumentWindow::closeButton)
 {
@@ -470,17 +442,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
                 if (file.existsAsFile()) {
                     if (processor.styParser.loadFromFile(file)) {
                         processor.loadedStyleName = file.getFileName();
-                        static const char* roles[16] = {
-                            "CH 1", "CH 2", "CH 3", "CH 4", "CH 5", "CH 6", "CH 7", "CH 8",
-                            "RHY1", "RHY2", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
-                        };
-                        for (int ch = 0; ch < 16; ++ch) {
-                            const int program = processor.styParser.programByChannel[static_cast<size_t>(ch)];
-                            juce::String label = roles[ch];
-                            if (program >= 0)
-                                label += " PC " + juce::String(program + 1);
-                            trackNameLabels[static_cast<size_t>(ch)].setText(label, juce::dontSendNotification);
-                        }
+                        refreshStyleTrackLabels();
                     } else {
                         processor.loadedStyleName = "Blad odczytu stylu";
                         juce::AlertWindow::showMessageBoxAsync(
@@ -559,8 +521,9 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
 
     for (int i = 0; i < 16; ++i) {
         trackNameLabels[i].setText(trackNames[i], juce::dontSendNotification);
+        trackNameLabels[i].setTooltip(trackNames[i]);
         trackNameLabels[i].setJustificationType(juce::Justification::centred);
-        trackNameLabels[i].setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+        trackNameLabels[i].setFont(juce::Font(juce::FontOptions(8.0f).withStyle("Bold")));
         trackNameLabels[i].setColour(juce::Label::textColourId, juce::Colour(0xffdce7f2));
         addAndMakeVisible(trackNameLabels[i]);
 
@@ -600,6 +563,8 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
         addAndMakeVisible(pluginSelectButtons[i]);
     }
 
+    // Rebuild labels when the editor is reopened after a style was loaded.
+    refreshStyleTrackLabels();
     startTimerHz(15);
 }
 
@@ -618,15 +583,15 @@ void TyrosArrangerEditor::triggerAsyncScan() {
     juce::Component::SafePointer<TyrosArrangerEditor> safeThis(this);
     juce::Thread::launch([safeThis]() {
         if (safeThis == nullptr) return;
-        safeThis->processor.scanPlugins();
+        safeThis->processor.scanDefaultVst3Plugins();
         juce::MessageManager::callAsync([safeThis]() {
             if (safeThis == nullptr) return;
             safeThis->scanPluginsBtn.setEnabled(true);
             safeThis->scanPluginsBtn.setButtonText("SCAN VSTi");
-            juce::String msg = "Znaleziono instrumentow VSTi (VST3/VST2): "
-                + juce::String(safeThis->processor.knownPlugins.getNumTypes());
-            if (safeThis->processor.lastPluginError.isNotEmpty())
-                msg += "\n\n" + safeThis->processor.lastPluginError;
+            juce::String msg = "Znaleziono instrumentow VST3 (efekty pomijane): " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
+            if (safeThis->processor.lastPluginError.isNotEmpty()) {
+                msg += "\nUwaga: " + safeThis->processor.lastPluginError;
+            }
             juce::AlertWindow::showMessageBoxAsync(
                 juce::MessageBoxIconType::InfoIcon,
                 "Skanowanie instrumentow VSTi",
@@ -809,6 +774,22 @@ bool TyrosArrangerEditor::keyStateChanged(bool, juce::Component*) {
     return false;
 }
 
+void TyrosArrangerEditor::refreshStyleTrackLabels() {
+    // Keep every mixer lane clearly named at all times. Labels identify the
+    // arranger part, not the Program Change embedded in the imported style.
+    static const char* roles[16] = {
+        "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8",
+        "RHY1", "RHY2", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
+    };
+
+    for (int ch = 0; ch < 16; ++ch) {
+        const juce::String label(roles[ch]);
+        trackNameLabels[static_cast<size_t>(ch)].setText(label, juce::dontSendNotification);
+        trackNameLabels[static_cast<size_t>(ch)].setTooltip(
+            label + " — instrument selected manually for this track");
+    }
+}
+
 void TyrosArrangerEditor::timerCallback() {
     for (int i = 0; i < 16; ++i) {
         const float amplitude = juce::jmax(0.0f, processor.tracks[i].outputLevel.load());
@@ -970,7 +951,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VSTi: " + juce::String(processor.knownPlugins.getNumTypes()) +
+               " | VST3i: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
                dispInt.getX() + 12, dispInt.getBottom() - 17, 530, 14, juce::Justification::left);
 }

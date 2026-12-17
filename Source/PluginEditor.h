@@ -46,7 +46,6 @@ private:
 
         juce::TextButton addVst2Btn{"+ DODAJ FOLDER VST2 (.DLL)"};
         juce::TextButton removeVst2Btn{"USUN ZAZNACZONY VST2"};
-        juce::TextButton clearVst2BlacklistBtn{"WYCZYSC POMINIETE DLL"};
         juce::ListBox vst2ListBox;
 
         juce::ToggleButton rememberPluginsBtn{"ZAPAMIĘTUJ ZESKANOWANE INSTRUMENTY"};
@@ -119,6 +118,7 @@ private:
     void openVstOptionsDialog();
     void openPluginMenuForTrack(int trackIndex);
     void openPluginEditorForTrack(int trackIndex);
+    void refreshStyleTrackLabels();
     int mapComputerKeyToNote(int keyCode) const;
     juce::String getSectionName(SectionType s) const;
 

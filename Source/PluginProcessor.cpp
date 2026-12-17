@@ -46,14 +46,6 @@ TyrosArrangerProcessor::~TyrosArrangerProcessor() {
     clearAllHostedPlugins();
 }
 
-bool TyrosArrangerProcessor::isVst2HostingAvailable() {
-#if JUCE_PLUGINHOST_VST
-    return true;
-#else
-    return false;
-#endif
-}
-
 bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& desc) {
     // Use JUCE's explicit instrument flag. Category-name heuristics can
     // accidentally classify audio effects (for example, instrument effects)
@@ -84,66 +76,6 @@ juce::File TyrosArrangerProcessor::getKnownPluginsFile() {
 juce::File TyrosArrangerProcessor::getRememberSettingFile() {
     const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
     return appData.getChildFile("TyrosArrangerVST").getChildFile("remember_vsti.txt");
-}
-
-namespace {
-juce::File getVst2ScanInProgressFile() {
-    const auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-    return appData.getChildFile("TyrosArrangerVST").getChildFile("vst2_scan_in_progress.txt");
-}
-
-juce::File getVst2ScanBlacklistFile() {
-    const auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-    return appData.getChildFile("TyrosArrangerVST").getChildFile("vst2_scan_blacklist.txt");
-}
-
-juce::StringArray loadVst2ScanBlacklist() {
-    juce::StringArray result;
-    const auto blacklistFile = getVst2ScanBlacklistFile();
-    if (blacklistFile.existsAsFile())
-        result.addLines(blacklistFile.loadFileAsString());
-
-    // If a previous process ended while a VST2 module was being queried, mark
-    // that module as interrupted and skip it on future scans. This cannot stop
-    // a first-time crash in the DAW process, but prevents endless crash loops.
-    const auto inProgressFile = getVst2ScanInProgressFile();
-    if (inProgressFile.existsAsFile()) {
-        const auto interrupted = inProgressFile.loadFileAsString().trim();
-        if (interrupted.isNotEmpty() && !result.contains(interrupted, true)) {
-            result.add(interrupted);
-            blacklistFile.getParentDirectory().createDirectory();
-            blacklistFile.replaceWithText(result.joinIntoString("\n"));
-        }
-        inProgressFile.deleteFile();
-    }
-    return result;
-}
-
-void saveVst2ScanBlacklist(const juce::StringArray& paths) {
-    const auto blacklistFile = getVst2ScanBlacklistFile();
-    blacklistFile.getParentDirectory().createDirectory();
-    blacklistFile.replaceWithText(paths.joinIntoString("\n"));
-}
-
-juce::AudioPluginFormat* findPluginFormat(juce::AudioPluginFormatManager& manager,
-                                          const juce::String& formatName,
-                                          bool excludeVst3 = false) {
-    for (int i = 0; i < manager.getNumFormats(); ++i) {
-        auto* format = manager.getFormat(i);
-        if (format == nullptr)
-            continue;
-        const auto name = format->getName();
-        if (name.containsIgnoreCase(formatName)
-            && (!excludeVst3 || !name.containsIgnoreCase("VST3")))
-            return format;
-    }
-    return nullptr;
-}
-}
-
-void TyrosArrangerProcessor::clearVst2ScanBlacklist() {
-    getVst2ScanBlacklistFile().deleteFile();
-    getVst2ScanInProgressFile().deleteFile();
 }
 
 void TyrosArrangerProcessor::saveKnownPluginsToDisk() const {
@@ -274,18 +206,17 @@ void TyrosArrangerProcessor::removeScanFolder(bool isVst3, int index) {
 }
 
 void TyrosArrangerProcessor::releaseResources() {
-    for (int i = 0; i < 16; ++i) {
-        std::unique_ptr<juce::AudioPluginInstance> toRelease;
-        {
-            const juce::ScopedLock pluginGuard(pluginInstanceLock);
-            toRelease = std::move(tracks[i].pluginInstance);
-        }
-        {
-            const juce::ScopedLock sl(stateLock);
-            tracks[i].pendingMidi.clear();
-        }
-        if (toRelease != nullptr) {
-            toRelease->releaseResources();
+    // The host may call releaseResources when the transport stops or when a
+    // track is armed for recording. Release the plug-in's audio resources,
+    // but keep the instrument instance assigned to its arranger lane. Moving
+    // the unique_ptr out here destroyed the VSTi, so the next note fell back
+    // to the built-in internal sound and the mixer button changed to INT.
+    {
+        const juce::ScopedLock pluginGuard(pluginInstanceLock);
+        for (auto& track : tracks) {
+            if (track.pluginInstance != nullptr)
+                track.pluginInstance->releaseResources();
+            track.pendingMidi.clear();
         }
     }
 }
@@ -310,47 +241,66 @@ juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
     }
 }
 
-void TyrosArrangerProcessor::scanPlugins() {
-    // One scan at a time. VST3 is pre-filtered using bundle metadata. VST2
-    // modules must be loaded to discover their category, so they are scanned
-    // only when the build has been explicitly configured with the legacy SDK.
+void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
+    // Do not run two scans at once. The scan is deliberately limited to VST3.
+    // VST2 discovery in JUCE requires loading each DLL to query its category;
+    // that can execute arbitrary third-party code inside the DAW process and
+    // is a common cause of hosts hanging during scans.
     if (isScanningPlugins.exchange(true))
         return;
 
     lastPluginError.clear();
     juce::KnownPluginList discoveredInstruments;
-    int inspectedVst3 = 0;
-    int inspectedVst2 = 0;
-    int acceptedVst3 = 0;
-    int acceptedVst2 = 0;
+    int inspectedModules = 0;
+    int acceptedInstruments = 0;
     int rejectedEffects = 0;
     int failedModules = 0;
-    juce::StringArray vst2Blacklist;
 
     try {
-        // ------------------------------ VST3 ------------------------------
-        if (auto* vst3Format = findPluginFormat(pluginFormatManager, "VST3")) {
-            auto searchPaths = vst3Format->getDefaultLocationsToSearch();
+        juce::FileSearchPath searchPaths;
+        if (auto* vst3Format = [&]() -> juce::AudioPluginFormat* {
+                for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
+                    auto* format = pluginFormatManager.getFormat(i);
+                    if (format != nullptr && format->getName().containsIgnoreCase("VST3"))
+                        return format;
+                }
+                return nullptr;
+            }()) {
+            searchPaths = vst3Format->getDefaultLocationsToSearch();
 
 #if JUCE_WINDOWS
             juce::File commonVst3("C:\\Program Files\\Common Files\\VST3");
             if (commonVst3.isDirectory())
                 searchPaths.addIfNotAlreadyThere(commonVst3);
+
+            // Do not crawl Studio One's entire AppData tree looking for paths.
+            // Those settings/log files can contain stale or unrelated folders.
+            // Use only JUCE defaults and folders explicitly selected by the user.
 #endif
+
+            // Only user-configured VST3 folders are considered. VST2 DLL paths
+            // are intentionally not passed to any scanner.
             {
                 const juce::ScopedLock pathLock(pluginLoadLock);
                 for (const auto& path : vst3ScanFolders) {
-                    const juce::File folder(path);
+                    juce::File folder(path);
                     if (folder.isDirectory())
                         searchPaths.addIfNotAlreadyThere(folder);
                 }
             }
 
+            // JUCE enumerates VST3 candidates. Only modules with standard
+            // moduleinfo.json metadata declaring an instrument are queried.
             const auto candidates = vst3Format->searchPathsForPlugins(searchPaths, true, false);
             for (const auto& candidate : candidates) {
-                ++inspectedVst3;
+                ++inspectedModules;
                 try {
-                    const juce::File moduleFile(candidate);
+                    // VST3 bundles normally provide moduleinfo.json with class
+                    // categories. Pure effect bundles are rejected from this
+                    // lightweight text metadata before JUCE queries the module.
+                    juce::File moduleFile(candidate);
+                    // Read only the standard VST3 bundle metadata locations.
+                    // Avoid recursive searches inside arbitrary plugin folders.
                     juce::File moduleInfo;
                     const auto checkMetadata = [&moduleInfo](const juce::File& bundle) {
                         if (moduleInfo.existsAsFile()) return;
@@ -365,6 +315,8 @@ void TyrosArrangerProcessor::scanPlugins() {
                         ancestor = ancestor.getParentDirectory();
                     }
 
+                    // If metadata is absent, skip this module instead of loading
+                    // an unclassified third-party binary inside the host process.
                     if (!moduleInfo.existsAsFile()) {
                         ++failedModules;
                         continue;
@@ -381,11 +333,13 @@ void TyrosArrangerProcessor::scanPlugins() {
                         const juce::ScopedLock formatLock(pluginLoadLock);
                         vst3Format->findAllTypesForFile(descriptions, candidate);
                     }
+
                     for (const auto* description : descriptions) {
-                        if (description == nullptr) continue;
+                        if (description == nullptr)
+                            continue;
                         if (description->isInstrument) {
                             discoveredInstruments.addType(*description);
-                            ++acceptedVst3;
+                            ++acceptedInstruments;
                         } else {
                             ++rejectedEffects;
                         }
@@ -397,92 +351,15 @@ void TyrosArrangerProcessor::scanPlugins() {
         } else {
             lastPluginError = "Nie znaleziono formatu VST3 w JUCE.";
         }
-
-        // ------------------------------ VST2 ------------------------------
-#if JUCE_PLUGINHOST_VST
-        if (auto* vst2Format = findPluginFormat(pluginFormatManager, "VST", true)) {
-            auto searchPaths = vst2Format->getDefaultLocationsToSearch();
-#if JUCE_WINDOWS
-            juce::StringArray commonVst2Paths;
-            commonVst2Paths.add("C:\\Program Files\\VstPlugins");
-            commonVst2Paths.add("C:\\Program Files\\Steinberg\\VstPlugins");
-            commonVst2Paths.add("C:\\Program Files\\Common Files\\VST2");
-            commonVst2Paths.add("C:\\Program Files (x86)\\VstPlugins");
-            commonVst2Paths.add("C:\\Program Files (x86)\\Steinberg\\VstPlugins");
-            for (const auto& path : commonVst2Paths) {
-                const juce::File folder(path);
-                if (folder.isDirectory())
-                    searchPaths.addIfNotAlreadyThere(folder);
-            }
-#endif
-            {
-                const juce::ScopedLock pathLock(pluginLoadLock);
-                for (const auto& path : vst2ScanFolders) {
-                    const juce::File folder(path);
-                    if (folder.isDirectory())
-                        searchPaths.addIfNotAlreadyThere(folder);
-                }
-            }
-
-            vst2Blacklist = loadVst2ScanBlacklist();
-            const auto candidates = vst2Format->searchPathsForPlugins(searchPaths, true, false);
-            for (const auto& candidate : candidates) {
-                const juce::File dll(candidate);
-                if (!dll.existsAsFile() || !dll.hasFileExtension("dll"))
-                    continue;
-
-                const auto fullPath = dll.getFullPathName();
-                if (vst2Blacklist.contains(fullPath, true)) {
-                    ++failedModules;
-                    continue;
-                }
-
-                ++inspectedVst2;
-                // The in-progress marker survives a hard crash (e.g. an access
-                // violation inside a third-party DLL). On the next launch the
-                // file is added to the blacklist above and is not retried.
-                const auto progressFile = getVst2ScanInProgressFile();
-                progressFile.getParentDirectory().createDirectory();
-                progressFile.replaceWithText(fullPath);
-
-                try {
-                    juce::OwnedArray<juce::PluginDescription> descriptions;
-                    {
-                        const juce::ScopedLock formatLock(pluginLoadLock);
-                        vst2Format->findAllTypesForFile(descriptions, fullPath);
-                    }
-
-                    for (const auto* description : descriptions) {
-                        if (description == nullptr) continue;
-                        if (description->isInstrument) {
-                            discoveredInstruments.addType(*description);
-                            ++acceptedVst2;
-                        } else {
-                            ++rejectedEffects;
-                        }
-                    }
-                    progressFile.deleteFile();
-                } catch (...) {
-                    ++failedModules;
-                    if (!vst2Blacklist.contains(fullPath, true))
-                        vst2Blacklist.add(fullPath);
-                    saveVst2ScanBlacklist(vst2Blacklist);
-                    progressFile.deleteFile();
-                }
-            }
-        } else {
-            lastPluginError = "Hosting VST2 jest wlaczony w kompilacji, ale format VST2 nie zostal zarejestrowany.";
-        }
-#else
-        // VST2 folders remain stored, so configuring a later build with the
-        // legacy SDK does not require the user to enter them again.
-        lastPluginError = "Ta kompilacja obsluguje VST3. Aby aktywowac VST2 DLL, zbuduj projekt z VST2 SDK.";
-#endif
     } catch (...) {
-        lastPluginError = "Skanowanie instrumentow przerwane przez blad formatu lub pliku.";
+        lastPluginError = "Skanowanie VST3 przerwane przez blad formatu lub pliku.";
     }
 
+    // Publish the completed list in one short critical section. The audio
+    // processing thread is not held behind a directory scan.
     {
+        // Merge discoveries into the existing catalogue. Loading one VSTi or
+        // running another scan must never wipe instruments remembered earlier.
         const juce::ScopedLock publishLock(pluginLoadLock);
         for (const auto& description : discoveredInstruments.getTypes())
             knownPlugins.addType(description);
@@ -490,23 +367,15 @@ void TyrosArrangerProcessor::scanPlugins() {
     }
     saveKnownPluginsToDisk();
 
-    juce::String summary = "Skanowanie zakonczone. VST3: " + juce::String(acceptedVst3)
-        + ", VST2: " + juce::String(acceptedVst2)
-        + ", moduly VST3 sprawdzone: " + juce::String(inspectedVst3)
-        + ", DLL VST2 sprawdzone: " + juce::String(inspectedVst2)
-        + ", efekty pominiete: " + juce::String(rejectedEffects)
-        + ", bledne/pominiete moduly: " + juce::String(failedModules);
+    if (lastPluginError.isEmpty() || failedModules > 0) {
+        lastPluginError = "Tryb bezpieczny: tylko VST3. Moduly sprawdzone: "
+            + juce::String(inspectedModules) + ", instrumenty: "
+            + juce::String(acceptedInstruments) + ", efekty pominięte: "
+            + juce::String(rejectedEffects) + ", bledne moduly: "
+            + juce::String(failedModules)
+            + ". VST2 DLL sa celowo pomijane. Foldery VST2 nie sa przeszukiwane.";
+    }
 
-#if ! JUCE_PLUGINHOST_VST
-    summary += "\nVST2 nie jest wlaczone w tej binarce — brak SDK podczas kompilacji.";
-#else
-    if (!vst2Blacklist.isEmpty())
-        summary += "\nLista pomijanych DLL po przerwanym skanowaniu: " + juce::String(vst2Blacklist.size())
-            + " (vst2_scan_blacklist.txt w AppData/TyrosArrangerVST).";
-#endif
-    if (lastPluginError.isNotEmpty())
-        summary += "\nUwaga: " + lastPluginError;
-    lastPluginError = summary;
     isScanningPlugins.store(false);
 }
 
@@ -514,7 +383,7 @@ bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::Plug
                                                    std::function<void(bool, juce::String)> completion) {
     if (trackIndex < 0 || trackIndex >= 16) return false;
     if (!isInstrumentPlugin(desc)) {
-        lastPluginError = "Dozwolone sa wylacznie instrumenty VST3/VST2 / VSTi: " + desc.name;
+        lastPluginError = "Dozwolone sa wylacznie instrumenty VST3 / VSTi: " + desc.name;
         return false;
     }
 
@@ -707,8 +576,10 @@ void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
     else heldLeftHandNotes.erase(midiNote);
 
     if (!heldLeftHandNotes.empty()) {
-        auto detected = chordDetector.detect(heldLeftHandNotes);
-        if (detected.valid) currentChord = detected;
+        // Refresh on every press/release. A single held note is interpreted as
+        // its major chord by ChordDetector; unsupported partial shapes clear
+        // stale chord information instead of leaving the previous chord active.
+        currentChord = chordDetector.detect(heldLeftHandNotes);
     } else {
         currentChord = DetectedChord{};
     }
@@ -887,29 +758,39 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 static_cast<int>(((ev.beatOffset - prevMod) / std::max(1e-6, beatsPerBlock)) * numSamples));
 
                             const juce::ScopedLock pluginGuard(pluginInstanceLock);
-                            // Forward every relevant style event, not only notes. Program
-                            // Change and bank-select controllers carry the style's voice setup.
-                            if (tr.pluginInstance != nullptr) {
-                                if (ev.message.isNoteOn()) {
-                                    const float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity());
-                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(1, outNote, vel), samplePos);
-                                } else if (ev.message.isNoteOff()) {
-                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(1, outNote), samplePos);
-                                } else if (ev.message.isProgramChange() || ev.message.isController()
-                                           || ev.message.isPitchWheel() || ev.message.isAftertouch()
-                                           || ev.message.isChannelPressure()) {
-                                    auto instrumentMessage = ev.message;
-                                    instrumentMessage.setChannel(1);
-                                    tr.pendingMidi.addEvent(instrumentMessage, samplePos);
+                            // Style voice selection is deliberately ignored. The user
+                            // chooses every track's instrument manually; do not forward
+                            // Program Change or Bank Select (CC 0/32) to its VSTi or DAW.
+                            const bool isBankSelect = ev.message.isController()
+                                && (ev.message.getControllerNumber() == 0
+                                    || ev.message.getControllerNumber() == 32);
+                            const bool isVoiceSelection = ev.message.isProgramChange() || isBankSelect;
+
+                            if (!isVoiceSelection) {
+                                if (tr.pluginInstance != nullptr) {
+                                    if (ev.message.isNoteOn()) {
+                                        const float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity());
+                                        tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(1, outNote, vel), samplePos);
+                                    } else if (ev.message.isNoteOff()) {
+                                        tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(1, outNote), samplePos);
+                                    } else if (ev.message.isController() || ev.message.isPitchWheel()
+                                               || ev.message.isAftertouch() || ev.message.isChannelPressure()) {
+                                        auto instrumentMessage = ev.message;
+                                        instrumentMessage.setChannel(1);
+                                        tr.pendingMidi.addEvent(instrumentMessage, samplePos);
+                                    }
+                                } else {
+                                    if (ev.message.isNoteOn())
+                                        triggerInternalVoice(idx, ch, outNote, ev.message.getFloatVelocity(), true);
+                                    else if (ev.message.isNoteOff())
+                                        triggerInternalVoice(idx, ch, outNote, 0.0f, false);
                                 }
-                            } else {
-                                if (ev.message.isNoteOn())
-                                    triggerInternalVoice(idx, ch, outNote, ev.message.getFloatVelocity(), true);
-                                else if (ev.message.isNoteOff())
-                                    triggerInternalVoice(idx, ch, outNote, 0.0f, false);
+
+                                // Pass ordinary performance controllers to the DAW,
+                                // but never send style voice-selection messages.
+                                if (ev.message.isController() && !isBankSelect)
+                                    outMidi.addEvent(ev.message, samplePos);
                             }
-                            if (ev.message.isProgramChange() || ev.message.isController())
-                                outMidi.addEvent(ev.message, samplePos);
                         }
                     }
                 }

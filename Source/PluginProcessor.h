@@ -59,7 +59,6 @@ public:
 
     void addVst3ScanFolder(const juce::File& folder);
     void addVst2ScanFolder(const juce::File& folder);
-    void clearVst2ScanBlacklist();
     void removeScanFolder(bool isVst3, int index);
     void saveScanFoldersToDisk() const;
     void loadScanFoldersFromDisk();
@@ -69,9 +68,8 @@ public:
     void loadKnownPluginsFromDisk();
 
     static bool isInstrumentPlugin(const juce::PluginDescription& desc);
-    static bool isVst2HostingAvailable();
     void filterKnownPluginsToInstrumentsOnly();
-    void scanPlugins();
+    void scanDefaultVst3Plugins();
     bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc,
                             std::function<void(bool, juce::String)> completion = {});
     bool isPluginLoadingForTrack(int trackIndex) const;

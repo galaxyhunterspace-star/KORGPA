@@ -5,28 +5,6 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# JUCE 8 no longer ships the legacy VST2 SDK headers. VST2 hosting can be
-# enabled only when the developer supplies a compatible SDK directory.
-set(VST2_SDK_DIR "" CACHE PATH "Path to a licensed/authorized legacy VST2 SDK root")
-option(TYROS_ENABLE_VST2 "Enable VST2 DLL hosting (requires external VST2 SDK headers)" OFF)
-
-set(TYROS_PLUGINHOST_VST 0)
-if(TYROS_ENABLE_VST2)
-    find_path(VST2_SDK_INCLUDE_DIR
-        NAMES pluginterfaces/vst2.x/aeffect.h
-        HINTS "${VST2_SDK_DIR}" "$ENV{VST2_SDK_DIR}"
-    )
-    if(NOT VST2_SDK_INCLUDE_DIR)
-        message(FATAL_ERROR
-            "TYROS_ENABLE_VST2=ON, but pluginterfaces/vst2.x/aeffect.h was not found. "
-            "Set VST2_SDK_DIR to the root of your authorized legacy VST2 SDK.")
-    endif()
-    set(TYROS_PLUGINHOST_VST 1)
-    message(STATUS "Tyros Arranger: VST2 hosting enabled; SDK headers: ${VST2_SDK_INCLUDE_DIR}")
-else()
-    message(STATUS "Tyros Arranger: VST2 hosting disabled; build remains VST3-compatible.")
-endif()
-
 include(FetchContent)
 FetchContent_Declare(
     JUCE
@@ -64,12 +42,7 @@ target_compile_definitions(TyrosArrangerVST PRIVATE
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_VST3=1
-    JUCE_PLUGINHOST_VST=${TYROS_PLUGINHOST_VST}
 )
-
-if(TYROS_PLUGINHOST_VST)
-    target_include_directories(TyrosArrangerVST PRIVATE "${VST2_SDK_INCLUDE_DIR}")
-endif()
 
 target_link_libraries(TyrosArrangerVST
     PRIVATE
