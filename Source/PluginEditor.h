@@ -20,6 +20,54 @@ public:
                               bool shouldDrawButtonAsDown) override;
 };
 
+class VstPathsOptionsWindow : public juce::DocumentWindow {
+public:
+    VstPathsOptionsWindow(TyrosArrangerProcessor& proc, std::function<void()> onScanRequested);
+    void closeButtonPressed() override;
+
+private:
+    class ContentComponent : public juce::Component {
+    public:
+        ContentComponent(TyrosArrangerProcessor& proc, VstPathsOptionsWindow& owner, std::function<void()> onScanRequested);
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+
+    private:
+        void refreshLists();
+        void addFolder(bool forVst3);
+
+        TyrosArrangerProcessor& processor;
+        VstPathsOptionsWindow& ownerWindow;
+        std::function<void()> scanCallback;
+
+        juce::TextButton addVst3Btn{"+ DODAJ FOLDER VST3"};
+        juce::TextButton removeVst3Btn{"USUN ZAZNACZONY VST3"};
+        juce::ListBox vst3ListBox;
+
+        juce::TextButton addVst2Btn{"+ DODAJ FOLDER VST2 (.DLL)"};
+        juce::TextButton removeVst2Btn{"USUN ZAZNACZONY VST2"};
+        juce::ListBox vst2ListBox;
+
+        juce::TextButton scanNowBtn{"SKANUJ TERAZ"};
+        juce::TextButton closeBtn{"ZAMKNIJ"};
+
+        class StringListModel : public juce::ListBoxModel {
+        public:
+            explicit StringListModel(juce::StringArray& itemsRef) : items(itemsRef) {}
+            int getNumRows() override { return items.size(); }
+            void paintListBoxItem(int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected) override;
+        private:
+            juce::StringArray& items;
+        };
+
+        StringListModel vst3Model{processor.vst3ScanFolders};
+        StringListModel vst2Model{processor.vst2ScanFolders};
+        std::unique_ptr<juce::FileChooser> folderChooser;
+    };
+
+    std::unique_ptr<ContentComponent> content;
+};
+
 class TyrosArrangerEditor : public juce::AudioProcessorEditor,
                             public juce::KeyListener,
                             private juce::Timer {
@@ -35,6 +83,8 @@ public:
 
 private:
     void timerCallback() override;
+    void triggerAsyncScan();
+    void openVstOptionsDialog();
     void openPluginMenuForTrack(int trackIndex);
     int mapComputerKeyToNote(int keyCode) const;
     juce::String getSectionName(SectionType s) const;
@@ -50,8 +100,8 @@ private:
     juce::ToggleButton autoFillBtn{"AUTO FILL"};
     juce::ToggleButton dawSyncBtn{"SYNC"};
     juce::TextButton loadStyBtn{"LOAD .STY"};
-    juce::TextButton scanPluginsBtn{"SCAN VST2/3"};
-    juce::TextButton addFolderBtn{"+ FOLDER"};
+    juce::TextButton scanPluginsBtn{"SCAN VSTi"};
+    juce::TextButton vstOptionsBtn{"VST OPTIONS"};
 
     std::array<juce::TextButton, 12> sectionButtons;
 
@@ -61,6 +111,7 @@ private:
 
     std::set<int> pressedKeys;
     std::unique_ptr<juce::FileChooser> fileChooser;
+    std::unique_ptr<VstPathsOptionsWindow> optionsWindow;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TyrosArrangerEditor)
 };

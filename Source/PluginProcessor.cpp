@@ -13,10 +13,108 @@ TyrosArrangerProcessor::TyrosArrangerProcessor()
         tracks[i].volume.store((i == 9) ? 0.9f : 0.75f);
         tracks[i].hostedPluginName = "INT";
     }
+
+    loadScanFoldersFromDisk();
 }
 
 TyrosArrangerProcessor::~TyrosArrangerProcessor() {
     clearAllHostedPlugins();
+}
+
+bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& desc) {
+    if (desc.isInstrument)
+        return true;
+
+    const auto cat = desc.category.toLowerCase();
+    if (cat.contains("instrument") || cat.contains("synth") || cat.contains("sampler") || cat.contains("drum"))
+        return true;
+
+    return false;
+}
+
+void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
+    juce::KnownPluginList instrumentsOnly;
+    const auto types = knownPlugins.getTypes();
+    for (const auto& desc : types) {
+        if (isInstrumentPlugin(desc)) {
+            instrumentsOnly.addType(desc);
+        }
+    }
+    knownPlugins = instrumentsOnly;
+}
+
+juce::File TyrosArrangerProcessor::getScanConfigFile() {
+    const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+    return appData.getChildFile("TyrosArrangerVST").getChildFile("vst_scan_paths.txt");
+}
+
+void TyrosArrangerProcessor::saveScanFoldersToDisk() const {
+    const auto cfgFile = getScanConfigFile();
+    cfgFile.getParentDirectory().createDirectory();
+
+    juce::StringArray lines;
+    for (const auto& p : vst3ScanFolders)
+        lines.add("VST3|" + p);
+    for (const auto& p : vst2ScanFolders)
+        lines.add("VST2|" + p);
+
+    cfgFile.replaceWithText(lines.joinIntoString("\n"));
+}
+
+void TyrosArrangerProcessor::loadScanFoldersFromDisk() {
+    const auto cfgFile = getScanConfigFile();
+    if (!cfgFile.existsAsFile()) return;
+
+    const juce::ScopedLock loadGuard(pluginLoadLock);
+    vst3ScanFolders.clear();
+    vst2ScanFolders.clear();
+
+    juce::StringArray lines;
+    lines.addLines(cfgFile.loadFileAsString());
+    for (const auto& rawLine : lines) {
+        const auto line = rawLine.trim();
+        if (line.startsWith("VST3|")) {
+            const auto path = line.fromFirstOccurrenceOf("VST3|", false, false).trim();
+            if (path.isNotEmpty() && !vst3ScanFolders.contains(path, true))
+                vst3ScanFolders.add(path);
+        } else if (line.startsWith("VST2|")) {
+            const auto path = line.fromFirstOccurrenceOf("VST2|", false, false).trim();
+            if (path.isNotEmpty() && !vst2ScanFolders.contains(path, true))
+                vst2ScanFolders.add(path);
+        }
+    }
+}
+
+void TyrosArrangerProcessor::addVst3ScanFolder(const juce::File& folder) {
+    if (!folder.isDirectory()) return;
+    {
+        const juce::ScopedLock loadGuard(pluginLoadLock);
+        const auto fullPath = folder.getFullPathName();
+        if (!vst3ScanFolders.contains(fullPath, true))
+            vst3ScanFolders.add(fullPath);
+    }
+    saveScanFoldersToDisk();
+}
+
+void TyrosArrangerProcessor::addVst2ScanFolder(const juce::File& folder) {
+    if (!folder.isDirectory()) return;
+    {
+        const juce::ScopedLock loadGuard(pluginLoadLock);
+        const auto fullPath = folder.getFullPathName();
+        if (!vst2ScanFolders.contains(fullPath, true))
+            vst2ScanFolders.add(fullPath);
+    }
+    saveScanFoldersToDisk();
+}
+
+void TyrosArrangerProcessor::removeScanFolder(bool isVst3, int index) {
+    {
+        const juce::ScopedLock loadGuard(pluginLoadLock);
+        auto& arr = isVst3 ? vst3ScanFolders : vst2ScanFolders;
+        if (index >= 0 && index < arr.size())
+            arr.remove(index);
+    }
+    saveScanFoldersToDisk();
 }
 
 void TyrosArrangerProcessor::releaseResources() {
@@ -36,15 +134,6 @@ void TyrosArrangerProcessor::releaseResources() {
 void TyrosArrangerProcessor::clearAllHostedPlugins() {
     for (int i = 0; i < 16; ++i) {
         clearPluginForTrack(i);
-    }
-}
-
-void TyrosArrangerProcessor::addCustomScanFolder(const juce::File& folder) {
-    if (!folder.isDirectory()) return;
-    const juce::ScopedLock loadGuard(pluginLoadLock);
-    const auto fullPath = folder.getFullPathName();
-    if (!customScanFolders.contains(fullPath, true)) {
-        customScanFolders.add(fullPath);
     }
 }
 
@@ -147,7 +236,8 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
         }
 #endif
 
-        for (const auto& customPath : customScanFolders) {
+        const auto& chosenList = isVst3 ? vst3ScanFolders : vst2ScanFolders;
+        for (const auto& customPath : chosenList) {
             juce::File cf(customPath);
             if (cf.isDirectory()) {
                 searchPaths.addIfNotAlreadyThere(cf);
@@ -171,11 +261,16 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
         }
     }
 
+    filterKnownPluginsToInstrumentsOnly();
     isScanningPlugins.store(false);
 }
 
 bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc) {
     if (trackIndex < 0 || trackIndex >= 16) return false;
+    if (!isInstrumentPlugin(desc)) {
+        lastPluginError = "Dozwolone sa wylacznie instrumenty VST3 / VSTi (.dll): " + desc.name;
+        return false;
+    }
 
     const juce::ScopedLock loadGuard(pluginLoadLock);
     const double sr = (currentSampleRate > 1000.0) ? currentSampleRate : 44100.0;

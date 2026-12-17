@@ -44,8 +44,36 @@ public:
         }
 
         juce::MidiFile midiFile;
-        if (!midiFile.readFrom(stream)) {
-            lastDiagnostic = "Nieprawidlowy naglowek SMF/STY";
+        bool readOk = midiFile.readFrom(stream);
+        juce::String headerNote;
+
+        if (!readOk) {
+            const juce::int64 totalSize = stream.getTotalLength();
+            const juce::int64 searchLimit = std::min<juce::int64>(totalSize, 262144);
+            stream.setPosition(0);
+
+            juce::MemoryBlock rawBuf;
+            rawBuf.setSize(static_cast<size_t>(std::max<juce::int64>(0, searchLimit)));
+            const size_t bytesRead = stream.read(rawBuf.getData(), rawBuf.getSize());
+            const auto* bytes = static_cast<const uint8_t*>(rawBuf.getData());
+
+            juce::int64 mthdOffset = -1;
+            for (size_t i = 0; i + 4 <= bytesRead; ++i) {
+                if (bytes[i] == 'M' && bytes[i + 1] == 'T' && bytes[i + 2] == 'h' && bytes[i + 3] == 'd') {
+                    mthdOffset = static_cast<juce::int64>(i);
+                    break;
+                }
+            }
+
+            if (mthdOffset >= 0) {
+                stream.setPosition(mthdOffset);
+                readOk = midiFile.readFrom(stream);
+                headerNote = " [MThd@" + juce::String(mthdOffset) + "]";
+            }
+        }
+
+        if (!readOk) {
+            lastDiagnostic = "Nieprawidlowy naglowek SMF/STY (brak naglowka MThd)";
             return false;
         }
 
@@ -64,10 +92,12 @@ public:
                 if (holder == nullptr) continue;
                 const auto& msg = holder->message;
 
-                if (msg.isMetaEvent() && (msg.getMetaEventType() == 0x06 || msg.getMetaEventType() == 0x01 || msg.getMetaEventType() == 0x03)) {
+                if (msg.isMetaEvent() &&
+                    (msg.getMetaEventType() == 0x06 || msg.getMetaEventType() == 0x01 ||
+                     msg.getMetaEventType() == 0x03 || msg.getMetaEventType() == 0x04)) {
                     SectionType type;
                     if (mapMarkerToSection(msg.getTextFromTextMetaEvent(), type)) {
-                        markers.push_back({ msg.getTimeStamp() / tpq, type });
+                        markers.push_back({ std::max(0.0, msg.getTimeStamp() / tpq), type });
                     }
                 }
             }
@@ -99,7 +129,7 @@ public:
             }
 
             if (!foundAny) {
-                lastDiagnostic = "Brak zdarzen MIDI w stylu";
+                lastDiagnostic = "Brak zdarzen MIDI w stylu" + headerNote;
                 return false;
             }
 
@@ -108,7 +138,7 @@ public:
                 ev.beatOffset = std::fmod(ev.beatOffset, fallbackSec.lengthInBeats);
             }
             sections[SectionType::MainA] = std::move(fallbackSec);
-            lastDiagnostic = "Tryb awaryjny (bez markerow sekcji)";
+            lastDiagnostic = "Tryb awaryjny (bez markerow sekcji)" + headerNote;
             return true;
         }
 
@@ -147,7 +177,7 @@ public:
                         if (holder == nullptr) continue;
                         const auto& msg = holder->message;
                         int ch = msg.getChannel();
-                        if (ch >= 9 && ch <= 16 && (msg.isNoteOnOrOff() || msg.isController())) {
+                        if (ch >= 1 && ch <= 16 && (msg.isNoteOnOrOff() || msg.isController())) {
                             double b = std::fmod(std::max(0.0, msg.getTimeStamp() / tpq), sec.lengthInBeats);
                             sec.events.push_back({ b, msg });
                         }
@@ -162,19 +192,34 @@ public:
             sections[SectionType::MainA] = sections.begin()->second;
         }
 
-        return !sections.empty();
+        if (sections.empty()) {
+            lastDiagnostic = "Nie udalo sie zbudowac sekcji stylu" + headerNote;
+            return false;
+        }
+
+        lastDiagnostic = "OK (" + juce::String(static_cast<int>(sections.size())) + " sekcji)" + headerNote;
+        return true;
     }
 
 private:
+    static juce::String normalizeMarkerName(const juce::String& name) {
+        juce::String s = name.trim().toLowerCase();
+        s = s.replaceCharacter('_', ' ').replaceCharacter('-', ' ').replaceCharacter('/', ' ');
+        while (s.contains("  "))
+            s = s.replace("  ", " ");
+        return s.trim();
+    }
+
     static bool mapMarkerToSection(const juce::String& name, SectionType& out) {
-        auto n = name.trim().toLowerCase();
+        const auto n = normalizeMarkerName(name);
         if (n.isEmpty()) return false;
 
-        if (n == "intro a" || n == "intro 1" || n == "intro i" || n.startsWith("intro 1") || n.startsWith("intro a")) {
+        if (n == "intro a" || n == "intro 1" || n == "intro i" || n == "prologue" ||
+            n.startsWith("intro 1") || n.startsWith("intro a")) {
             out = SectionType::Intro1; return true;
         }
         if (n == "intro b" || n == "intro 2" || n == "intro ii" || n == "intro c" || n == "intro 3" ||
-            n.startsWith("intro 2") || n.startsWith("intro b")) {
+            n.startsWith("intro 2") || n.startsWith("intro b") || n.startsWith("intro c")) {
             out = SectionType::Intro2; return true;
         }
 
@@ -191,24 +236,30 @@ private:
             out = SectionType::MainD; return true;
         }
 
-        if (n == "fill in aa" || n == "fill a" || n == "fill 1" || n == "fill ba" || n.startsWith("fill in aa") || n.startsWith("fill a")) {
+        if (n == "fill in aa" || n == "fill a" || n == "fill 1" || n == "fill ba" ||
+            n.startsWith("fill in aa") || n.startsWith("fill a")) {
             out = SectionType::FillA; return true;
         }
-        if (n == "fill in bb" || n == "fill b" || n == "fill 2" || n == "fill ab" || n.startsWith("fill in bb") || n.startsWith("fill b")) {
+        if (n == "fill in bb" || n == "fill b" || n == "fill 2" || n == "fill ab" ||
+            n.startsWith("fill in bb") || n.startsWith("fill b")) {
             out = SectionType::FillB; return true;
         }
-        if (n == "fill in cc" || n == "fill c" || n == "fill 3" || n == "break" || n.startsWith("fill in cc") || n.startsWith("fill c")) {
+        if (n == "fill in cc" || n == "fill c" || n == "fill 3" || n == "break" ||
+            n.startsWith("fill in cc") || n.startsWith("fill c")) {
             out = SectionType::FillC; return true;
         }
-        if (n == "fill in dd" || n == "fill d" || n == "fill 4" || n.startsWith("fill in dd") || n.startsWith("fill d")) {
+        if (n == "fill in dd" || n == "fill d" || n == "fill 4" ||
+            n.startsWith("fill in dd") || n.startsWith("fill d")) {
             out = SectionType::FillD; return true;
         }
 
-        if (n == "ending a" || n == "ending 1" || n == "outro 1" || n == "outro a" || n.startsWith("ending a") || n.startsWith("ending 1")) {
+        if (n == "ending a" || n == "ending 1" || n == "outro 1" || n == "outro a" ||
+            n.startsWith("ending a") || n.startsWith("ending 1")) {
             out = SectionType::Outro1; return true;
         }
-        if (n == "ending b" || n == "ending c" || n == "ending 2" || n == "ending 3" || n == "outro 2" || n == "outro b" ||
-            n.startsWith("ending b") || n.startsWith("ending 2") || n.startsWith("ending c")) {
+        if (n == "ending b" || n == "ending c" || n == "ending 2" || n == "ending 3" ||
+            n == "outro 2" || n == "outro b" || n.startsWith("ending b") ||
+            n.startsWith("ending 2") || n.startsWith("ending c")) {
             out = SectionType::Outro2; return true;
         }
 

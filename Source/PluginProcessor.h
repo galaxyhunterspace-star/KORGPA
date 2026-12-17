@@ -43,14 +43,22 @@ public:
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
 
-    // Hostowanie zewnetrznych pluginow VST3 oraz VST2 (.dll) dla kazdej z 16 sciezek
+    // Hostowanie wylacznie instrumentow VST3 oraz VSTi (.dll) dla kazdej z 16 sciezek
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
     std::atomic<bool> isScanningPlugins{false};
     juce::String lastPluginError;
-    juce::StringArray customScanFolders;
+    juce::StringArray vst3ScanFolders;
+    juce::StringArray vst2ScanFolders;
 
-    void addCustomScanFolder(const juce::File& folder);
+    void addVst3ScanFolder(const juce::File& folder);
+    void addVst2ScanFolder(const juce::File& folder);
+    void removeScanFolder(bool isVst3, int index);
+    void saveScanFoldersToDisk() const;
+    void loadScanFoldersFromDisk();
+
+    static bool isInstrumentPlugin(const juce::PluginDescription& desc);
+    void filterKnownPluginsToInstrumentsOnly();
     void scanDefaultVst3Plugins();
     bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
     void clearPluginForTrack(int trackIndex);
@@ -99,6 +107,7 @@ private:
     };
     std::array<SynthVoice, 32> voices;
 
+    static juce::File getScanConfigFile();
     static juce::String getTyrosTrackLabel(int trackIndex);
     void collectStudioOneVstFolders(juce::FileSearchPath& vst3Paths, juce::FileSearchPath& vst2Paths) const;
     void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
