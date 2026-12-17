@@ -383,14 +383,14 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
         menu.addItem(2, "Brak zeskanowanych instrumentow (kliknij SCAN VSTi)", false);
     } else {
         int itemId = 100;
-        for (const auto& desc : processor.knownPlugins.getTypes()) {
-            if (!TyrosArrangerProcessor::isInstrumentPlugin(desc)) {
+        for (auto* desc : processor.knownPlugins.getTypes()) {
+            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc)) {
                 ++itemId;
                 continue;
             }
-            bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc.name &&
+            bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name &&
                                processor.tracks[trackIndex].pluginInstance != nullptr);
-            juce::String label = desc.name + " [" + desc.pluginFormatName + "]";
+            juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
             menu.addItem(itemId, label, true, isSelected);
             ++itemId;
         }
@@ -404,17 +404,21 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
             } else if (result >= 100) {
                 int targetId = result - 100;
                 int currentIdx = 0;
-                for (const auto& desc : processor.knownPlugins.getTypes()) {
+                for (auto* desc : processor.knownPlugins.getTypes()) {
+                    if (desc == nullptr) {
+                        ++currentIdx;
+                        continue;
+                    }
                     if (currentIdx == targetId) {
-                        if (processor.loadPluginForTrack(trackIndex, desc)) {
-                            pluginSelectButtons[trackIndex].setButtonText(desc.name);
+                        if (processor.loadPluginForTrack(trackIndex, *desc)) {
+                            pluginSelectButtons[trackIndex].setButtonText(desc->name);
                         } else {
                             juce::AlertWindow::showMessageBoxAsync(
                                 juce::MessageBoxIconType::WarningIcon,
                                 "Blad wczytania instrumentu",
                                 processor.lastPluginError.isNotEmpty()
                                     ? processor.lastPluginError
-                                    : ("Nie udalo sie zaladowac instrumentu: " + desc.name)
+                                    : ("Nie udalo sie zaladowac instrumentu: " + desc->name)
                             );
                         }
                         break;
