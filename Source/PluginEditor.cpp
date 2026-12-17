@@ -282,7 +282,6 @@ void HostedPluginEditorWindow::closeButtonPressed()
 PanelResizeGrip::PanelResizeGrip(std::function<void(float, float)> dragCallback)
     : callback(std::move(dragCallback)) {
     setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
-    setTooltip("Przeciągnij, aby zmienić rozmiar zawartości tego panelu");
 }
 
 void PanelResizeGrip::paint(juce::Graphics& g) {
