@@ -50,6 +50,7 @@ public:
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
     std::atomic<bool> isScanningPlugins{false};
+    std::atomic<bool> rememberScannedPlugins{true};
     juce::String lastPluginError;
     juce::StringArray vst3ScanFolders;
     juce::StringArray vst2ScanFolders;
@@ -59,6 +60,10 @@ public:
     void removeScanFolder(bool isVst3, int index);
     void saveScanFoldersToDisk() const;
     void loadScanFoldersFromDisk();
+    bool isRememberingScannedPlugins() const { return rememberScannedPlugins.load(); }
+    void setRememberScannedPlugins(bool shouldRemember);
+    void saveKnownPluginsToDisk() const;
+    void loadKnownPluginsFromDisk();
 
     static bool isInstrumentPlugin(const juce::PluginDescription& desc);
     void filterKnownPluginsToInstrumentsOnly();
@@ -120,8 +125,9 @@ private:
     std::array<SynthVoice, 32> voices;
 
     static juce::File getScanConfigFile();
+    static juce::File getKnownPluginsFile();
+    static juce::File getRememberSettingFile();
     static juce::String getTyrosTrackLabel(int trackIndex);
-    void collectStudioOneVstFolders(juce::FileSearchPath& vst3Paths, juce::FileSearchPath& vst2Paths) const;
     void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
     int transposeNoteSTT(int note, int channel) const;
     void advanceSectionAtBarBoundary();

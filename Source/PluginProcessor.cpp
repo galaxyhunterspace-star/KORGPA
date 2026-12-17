@@ -34,6 +34,10 @@ TyrosArrangerProcessor::TyrosArrangerProcessor()
     }
 
     loadScanFoldersFromDisk();
+    const auto rememberSetting = getRememberSettingFile();
+    if (rememberSetting.existsAsFile())
+        rememberScannedPlugins.store(rememberSetting.loadFileAsString().trim() != "0");
+    loadKnownPluginsFromDisk();
 }
 
 TyrosArrangerProcessor::~TyrosArrangerProcessor() {
@@ -62,6 +66,74 @@ void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
 juce::File TyrosArrangerProcessor::getScanConfigFile() {
     const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
     return appData.getChildFile("TyrosArrangerVST").getChildFile("vst_scan_paths.txt");
+}
+
+juce::File TyrosArrangerProcessor::getKnownPluginsFile() {
+    const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+    return appData.getChildFile("TyrosArrangerVST").getChildFile("known_vsti.xml");
+}
+
+juce::File TyrosArrangerProcessor::getRememberSettingFile() {
+    const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+    return appData.getChildFile("TyrosArrangerVST").getChildFile("remember_vsti.txt");
+}
+
+void TyrosArrangerProcessor::saveKnownPluginsToDisk() const {
+    if (!rememberScannedPlugins.load())
+        return;
+
+    std::unique_ptr<juce::XmlElement> xml;
+    {
+        const juce::ScopedLock lock(pluginLoadLock);
+        xml = knownPlugins.createXml();
+    }
+    if (xml == nullptr)
+        return;
+
+    const auto file = getKnownPluginsFile();
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText(xml->toString());
+}
+
+void TyrosArrangerProcessor::loadKnownPluginsFromDisk() {
+    if (!rememberScannedPlugins.load())
+        return;
+
+    const auto file = getKnownPluginsFile();
+    if (!file.existsAsFile())
+        return;
+
+    auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr)
+        return;
+
+    const juce::ScopedLock lock(pluginLoadLock);
+    knownPlugins.recreateFromXml(*xml);
+    filterKnownPluginsToInstrumentsOnly();
+}
+
+void TyrosArrangerProcessor::setRememberScannedPlugins(bool shouldRemember) {
+    const bool wasRemembering = rememberScannedPlugins.exchange(shouldRemember);
+    const auto settingFile = getRememberSettingFile();
+    settingFile.getParentDirectory().createDirectory();
+    settingFile.replaceWithText(shouldRemember ? "1" : "0");
+    if (shouldRemember && !wasRemembering) {
+        // If remembering was disabled across a restart, merge the previous
+        // on-disk catalogue back in before saving the current in-memory list.
+        const auto file = getKnownPluginsFile();
+        if (file.existsAsFile()) {
+            auto xml = juce::XmlDocument::parse(file);
+            if (xml != nullptr) {
+                juce::KnownPluginList previouslySaved;
+                previouslySaved.recreateFromXml(*xml);
+                const juce::ScopedLock lock(pluginLoadLock);
+                for (const auto& desc : previouslySaved.getTypes())
+                    if (isInstrumentPlugin(desc))
+                        knownPlugins.addType(desc);
+            }
+        }
+        saveKnownPluginsToDisk();
+    }
 }
 
 void TyrosArrangerProcessor::saveScanFoldersToDisk() const {
@@ -170,41 +242,6 @@ juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
     }
 }
 
-void TyrosArrangerProcessor::collectStudioOneVstFolders(juce::FileSearchPath& vst3Paths, juce::FileSearchPath& vst2Paths) const {
-#if JUCE_WINDOWS
-    const juce::File appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-    const juce::File presonusDir = appData.getChildFile("PreSonus");
-    if (!presonusDir.isDirectory()) return;
-
-    juce::Array<juce::File> filesFound;
-    presonusDir.findChildFiles(filesFound, juce::File::findFiles, true, "*.xml;*.settings;*.log");
-
-    for (const auto& f : filesFound) {
-        const auto content = f.loadFileAsString();
-        if (content.isEmpty()) continue;
-
-        juce::StringArray tokens;
-        tokens.addTokens(content, "\r\n\"<>", "");
-        for (const auto& tok : tokens) {
-            const auto trimmed = tok.trim();
-            if (trimmed.length() >= 3 && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/')) {
-                juce::File candidate(trimmed);
-                if (candidate.isDirectory()) {
-                    const auto lower = trimmed.toLowerCase();
-                    if (lower.contains("vst3")) {
-                        vst3Paths.addIfNotAlreadyThere(candidate);
-                    } else if (lower.contains("vst")) {
-                        vst2Paths.addIfNotAlreadyThere(candidate);
-                    }
-                }
-            }
-        }
-    }
-#else
-    juce::ignoreUnused(vst3Paths, vst2Paths);
-#endif
-}
-
 void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     // Do not run two scans at once. The scan is deliberately limited to VST3.
     // VST2 discovery in JUCE requires loading each DLL to query its category;
@@ -237,11 +274,9 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
             if (commonVst3.isDirectory())
                 searchPaths.addIfNotAlreadyThere(commonVst3);
 
-            juce::FileSearchPath studioOneVst3;
-            juce::FileSearchPath ignoredVst2;
-            collectStudioOneVstFolders(studioOneVst3, ignoredVst2);
-            for (int i = 0; i < studioOneVst3.getNumPaths(); ++i)
-                searchPaths.addIfNotAlreadyThere(studioOneVst3[i]);
+            // Do not crawl Studio One's entire AppData tree looking for paths.
+            // Those settings/log files can contain stale or unrelated folders.
+            // Use only JUCE defaults and folders explicitly selected by the user.
 #endif
 
             // Only user-configured VST3 folders are considered. VST2 DLL paths
@@ -255,9 +290,8 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
                 }
             }
 
-            // JUCE's path search only enumerates candidate modules. Each VST3
-            // module is queried for its class descriptions; only descriptions
-            // explicitly marked as instruments enter the browser.
+            // JUCE enumerates VST3 candidates. Only modules with standard
+            // moduleinfo.json metadata declaring an instrument are queried.
             const auto candidates = vst3Format->searchPathsForPlugins(searchPaths, true, false);
             for (const auto& candidate : candidates) {
                 ++inspectedModules;
@@ -266,21 +300,33 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
                     // categories. Pure effect bundles are rejected from this
                     // lightweight text metadata before JUCE queries the module.
                     juce::File moduleFile(candidate);
-                    juce::File moduleInfo = moduleFile.getChildFile("Contents")
-                        .getChildFile("Resources").getChildFile("moduleinfo.json");
-                    if (!moduleInfo.existsAsFile() && moduleFile.isDirectory()) {
-                        juce::Array<juce::File> metadataFiles;
-                        moduleFile.findChildFiles(metadataFiles, juce::File::findFiles, true, "moduleinfo.json");
-                        if (!metadataFiles.isEmpty())
-                            moduleInfo = metadataFiles.getFirst();
+                    // Read only the standard VST3 bundle metadata locations.
+                    // Avoid recursive searches inside arbitrary plugin folders.
+                    juce::File moduleInfo;
+                    const auto checkMetadata = [&moduleInfo](const juce::File& bundle) {
+                        if (moduleInfo.existsAsFile()) return;
+                        const auto possible = bundle.getChildFile("Contents")
+                            .getChildFile("Resources").getChildFile("moduleinfo.json");
+                        if (possible.existsAsFile()) moduleInfo = possible;
+                    };
+                    checkMetadata(moduleFile);
+                    auto ancestor = moduleFile.getParentDirectory();
+                    for (int depth = 0; depth < 3; ++depth) {
+                        checkMetadata(ancestor);
+                        ancestor = ancestor.getParentDirectory();
                     }
 
-                    if (moduleInfo.existsAsFile()) {
-                        const auto metadata = moduleInfo.loadFileAsString();
-                        if (!metadata.containsIgnoreCase("Instrument")) {
-                            ++rejectedEffects;
-                            continue;
-                        }
+                    // If metadata is absent, skip this module instead of loading
+                    // an unclassified third-party binary inside the host process.
+                    if (!moduleInfo.existsAsFile()) {
+                        ++failedModules;
+                        continue;
+                    }
+
+                    const auto metadata = moduleInfo.loadFileAsString();
+                    if (metadata.isEmpty() || !metadata.containsIgnoreCase("Instrument")) {
+                        ++rejectedEffects;
+                        continue;
                     }
 
                     juce::OwnedArray<juce::PluginDescription> descriptions;
@@ -313,11 +359,14 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     // Publish the completed list in one short critical section. The audio
     // processing thread is not held behind a directory scan.
     {
+        // Merge discoveries into the existing catalogue. Loading one VSTi or
+        // running another scan must never wipe instruments remembered earlier.
         const juce::ScopedLock publishLock(pluginLoadLock);
-        knownPlugins.clear();
         for (const auto& description : discoveredInstruments.getTypes())
             knownPlugins.addType(description);
+        filterKnownPluginsToInstrumentsOnly();
     }
+    saveKnownPluginsToDisk();
 
     if (lastPluginError.isEmpty() || failedModules > 0) {
         lastPluginError = "Tryb bezpieczny: tylko VST3. Moduly sprawdzone: "
@@ -325,7 +374,7 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
             + juce::String(acceptedInstruments) + ", efekty pominięte: "
             + juce::String(rejectedEffects) + ", bledne moduly: "
             + juce::String(failedModules)
-            + ". VST2 DLL nie sa skanowane.";
+            + ". VST2 DLL sa celowo pomijane. Foldery VST2 nie sa przeszukiwane.";
     }
 
     isScanningPlugins.store(false);

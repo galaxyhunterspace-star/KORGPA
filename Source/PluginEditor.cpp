@@ -89,7 +89,7 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
     TyrosArrangerProcessor& proc, VstPathsOptionsWindow& owner, std::function<void()> onScanRequested)
     : processor(proc), ownerWindow(owner), scanCallback(std::move(onScanRequested))
 {
-    setSize(620, 440);
+    setSize(620, 466);
 
     vst3ListBox.setModel(&vst3Model);
     vst2ListBox.setModel(&vst2Model);
@@ -105,6 +105,11 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
     removeVst2Btn.setEnabled(false);
     vst2ListBox.setEnabled(false);
 
+    rememberPluginsBtn.setToggleState(processor.isRememberingScannedPlugins(), juce::dontSendNotification);
+    rememberPluginsBtn.onClick = [this]() {
+        processor.setRememberScannedPlugins(rememberPluginsBtn.getToggleState());
+    };
+    addAndMakeVisible(rememberPluginsBtn);
     addAndMakeVisible(scanNowBtn);
     addAndMakeVisible(closeBtn);
 
@@ -149,7 +154,7 @@ void VstPathsOptionsWindow::ContentComponent::refreshLists() {
 void VstPathsOptionsWindow::ContentComponent::addFolder(bool forVst3) {
     const juce::String title = forVst3
         ? "Wybierz folder z instrumentami VST3"
-        : "VST2 DLL jest pomijane w bezpiecznym skanowaniu. Wybierz folder VST3.";
+        : "Skanowanie VST2 DLL jest wyłączone. Dodaj folder VST3.";
 
     folderChooser = std::make_unique<juce::FileChooser>(title, juce::File{});
     folderChooser->launchAsync(
@@ -170,7 +175,7 @@ void VstPathsOptionsWindow::ContentComponent::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(0xffff8c24));
     g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
     g.drawText("SCIEZKI INSTRUMENTOW VST3 (.vst3)", 16, 12, 580, 20, juce::Justification::left);
-    g.drawText("VST2 DLL (nie skanowane — bezpieczny tryb tylko VST3)", 16, 198, 580, 20, juce::Justification::left);
+    g.drawText("VST2 DLL (pomijane — skanowanie obejmuje wyłącznie VST3)", 16, 198, 580, 20, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff2a2f38));
     g.drawRect(16, 36, 588, 120);
@@ -186,8 +191,9 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
     removeVst2Btn.setBounds(238, 348, 195, 26);
     vst2ListBox.setBounds(17, 223, 586, 118);
 
-    scanNowBtn.setBounds(360, 394, 120, 30);
-    closeBtn.setBounds(488, 394, 116, 30);
+    rememberPluginsBtn.setBounds(16, 382, 330, 28);
+    scanNowBtn.setBounds(360, 420, 120, 30);
+    closeBtn.setBounds(488, 420, 116, 30);
 }
 
 VstPathsOptionsWindow::VstPathsOptionsWindow(TyrosArrangerProcessor& proc, std::function<void()> onScanRequested)
@@ -339,7 +345,20 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     setResizable(true, true);
     setResizeLimits(780, 570, 2080, 1520);
     getConstrainer()->setFixedAspectRatio(1040.0 / 760.0);
-    setSize(1040, 760);
+
+    // Start large while respecting the available desktop work area. The user
+    // can still resize the plug-in down to the configured minimum size.
+    int initialWidth = 1040;
+    if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+        const auto workArea = display->userArea;
+        if (workArea.getWidth() > 0 && workArea.getHeight() > 0) {
+            const int widthByDesktop = juce::roundToInt(workArea.getWidth() * 0.92f);
+            const int widthByHeight = juce::roundToInt(workArea.getHeight() * 0.90f * (1040.0f / 760.0f));
+            initialWidth = juce::jlimit(780, 2080, juce::jmin(widthByDesktop, widthByHeight));
+        }
+    }
+    const int initialHeight = juce::roundToInt(initialWidth * (760.0f / 1040.0f));
+    setSize(initialWidth, initialHeight);
     setWantsKeyboardFocus(true);
     addKeyListener(this);
     setLookAndFeel(&paLookAndFeel);
@@ -839,5 +858,5 @@ void TyrosArrangerEditor::resized() {
         pluginSelectButtons[i].setBounds(bounds(tx, 558, 56, 24));
         tx += 59;
     }
-    pianoKeyboard.setBounds(bounds(36, 624, 968, 112));
+    pianoKeyboard.setBounds(bounds(24, 610, 992, 130));
 }

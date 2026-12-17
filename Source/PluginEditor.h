@@ -48,6 +48,7 @@ private:
         juce::TextButton removeVst2Btn{"USUN ZAZNACZONY VST2"};
         juce::ListBox vst2ListBox;
 
+        juce::ToggleButton rememberPluginsBtn{"ZAPAMIĘTUJ ZESKANOWANE INSTRUMENTY"};
         juce::TextButton scanNowBtn{"SKANUJ TERAZ"};
         juce::TextButton closeBtn{"ZAMKNIJ"};
 
