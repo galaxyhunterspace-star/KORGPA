@@ -30,9 +30,9 @@ bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& d
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
     std::vector<juce::PluginDescription> toRemove;
-    for (auto* desc : knownPlugins.getTypes()) {
-        if (desc != nullptr && !isInstrumentPlugin(*desc)) {
-            toRemove.push_back(*desc);
+    for (const auto& desc : knownPlugins.getTypes()) {
+        if (!isInstrumentPlugin(desc)) {
+            toRemove.push_back(desc);
         }
     }
     for (const auto& desc : toRemove) {

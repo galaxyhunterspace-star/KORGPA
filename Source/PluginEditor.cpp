@@ -445,15 +445,15 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
     if (numTypes == 0) {
         menu.addItem(2, "Brak zeskanowanych instrumentow (kliknij SCAN VSTi)", false);
     } else {
-        for (auto* desc : processor.knownPlugins.getTypes()) {
-            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc))
+        for (const auto& desc : processor.knownPlugins.getTypes()) {
+            if (!TyrosArrangerProcessor::isInstrumentPlugin(desc))
                 continue;
 
-            const bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name && hasLoadedPlugin);
+            const bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc.name && hasLoadedPlugin);
             const int itemId = 100 + static_cast<int>(instrumentDescriptions.size());
-            const juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
+            const juce::String label = desc.name + " [" + desc.pluginFormatName + "]";
             menu.addItem(itemId, label, true, isSelected);
-            instrumentDescriptions.push_back(*desc);
+            instrumentDescriptions.push_back(desc);
         }
     }
 
