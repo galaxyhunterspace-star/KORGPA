@@ -343,21 +343,21 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
       pianoKeyboard([this](int note, bool isDown) { processor.handleVirtualKeyNote(note, isDown); })
 {
     setResizable(true, true);
-    setResizeLimits(780, 570, 2080, 1520);
-    getConstrainer()->setFixedAspectRatio(1040.0 / 760.0);
+    setResizeLimits(1120, 630, 2400, 1350);
+    getConstrainer()->setFixedAspectRatio(1600.0 / 900.0);
 
     // Start large while respecting the available desktop work area. The user
     // can still resize the plug-in down to the configured minimum size.
-    int initialWidth = 1040;
+    int initialWidth = 1600;
     if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
         const auto workArea = display->userArea;
         if (workArea.getWidth() > 0 && workArea.getHeight() > 0) {
             const int widthByDesktop = juce::roundToInt(workArea.getWidth() * 0.92f);
-            const int widthByHeight = juce::roundToInt(workArea.getHeight() * 0.90f * (1040.0f / 760.0f));
-            initialWidth = juce::jlimit(780, 2080, juce::jmin(widthByDesktop, widthByHeight));
+            const int widthByHeight = juce::roundToInt(workArea.getHeight() * 0.90f * (1600.0f / 900.0f));
+            initialWidth = juce::jlimit(1120, 2400, juce::jmin(widthByDesktop, widthByHeight));
         }
     }
-    const int initialHeight = juce::roundToInt(initialWidth * (760.0f / 1040.0f));
+    const int initialHeight = juce::roundToInt(initialWidth * (900.0f / 1600.0f));
     setSize(initialWidth, initialHeight);
     setWantsKeyboardFocus(true);
     addKeyListener(this);
@@ -494,7 +494,20 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
 
     for (int i = 0; i < 16; ++i) {
-        muteButtons[i].setButtonText(trackNames[i]);
+        trackNameLabels[i].setText(trackNames[i], juce::dontSendNotification);
+        trackNameLabels[i].setJustificationType(juce::Justification::centred);
+        trackNameLabels[i].setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+        trackNameLabels[i].setColour(juce::Label::textColourId, juce::Colours::white);
+        addAndMakeVisible(trackNameLabels[i]);
+
+        soloButtons[i].setButtonText("SOLO");
+        soloButtons[i].setToggleState(processor.tracks[i].solo.load(), juce::dontSendNotification);
+        soloButtons[i].onClick = [this, i]() {
+            processor.tracks[i].solo.store(soloButtons[i].getToggleState());
+        };
+        addAndMakeVisible(soloButtons[i]);
+
+        muteButtons[i].setButtonText("MUTE");
         muteButtons[i].setToggleState(processor.tracks[i].muted.load(), juce::dontSendNotification);
         muteButtons[i].onClick = [this, i]() {
             processor.tracks[i].muted.store(muteButtons[i].getToggleState());
@@ -727,6 +740,10 @@ bool TyrosArrangerEditor::keyStateChanged(bool, juce::Component*) {
 }
 
 void TyrosArrangerEditor::timerCallback() {
+    for (int i = 0; i < 16; ++i) {
+        const float level = juce::jlimit(0.0f, 1.0f, processor.tracks[i].outputLevel.load());
+        meterPeakHold[static_cast<size_t>(i)] = juce::jmax(level, meterPeakHold[static_cast<size_t>(i)] - 0.012f);
+    }
     const int liveTrack = juce::jlimit(0, 15, processor.liveInputTrack.load());
     recordArmBtn.setToggleState(processor.tracks[liveTrack].recordArmed.load(), juce::dontSendNotification);
     recordArmBtn.setButtonText(processor.tracks[liveTrack].recordArmed.load() ? "RECORDING" : "REC ARM");
@@ -741,19 +758,19 @@ void TyrosArrangerEditor::timerCallback() {
 }
 
 void TyrosArrangerEditor::paint(juce::Graphics& g) {
-    const float scale = juce::jmin(getWidth() / 1040.0f, getHeight() / 760.0f);
-    const float ox = (getWidth() - 1040.0f * scale) * 0.5f;
-    const float oy = (getHeight() - 760.0f * scale) * 0.5f;
+    const float scale = juce::jmin(getWidth() / 1600.0f, getHeight() / 900.0f);
+    const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
+    const float oy = (getHeight() - 900.0f * scale) * 0.5f;
     g.addTransform(juce::AffineTransform(scale, 0.0f, ox, 0.0f, scale, oy));
     juce::ColourGradient chassisGrad(juce::Colour(0xff6b1d24), 0.0f, 0.0f,
-                                   juce::Colour(0xff3b0d12), 0.0f, 760.0f, false);
+                                   juce::Colour(0xff3b0d12), 0.0f, 900.0f, false);
     g.setGradientFill(chassisGrad);
     g.fillAll();
 
     g.setColour(juce::Colour(0xff141619));
-    g.fillRoundedRectangle(18.0f, 16.0f, 1004.0f, 728.0f, 10.0f);
+    g.fillRoundedRectangle(18.0f, 16.0f, 1564.0f, 868.0f, 10.0f);
     g.setColour(juce::Colour(0xff8c2d35));
-    g.drawRoundedRectangle(18.0f, 16.0f, 1004.0f, 728.0f, 10.0f, 1.5f);
+    g.drawRoundedRectangle(18.0f, 16.0f, 1564.0f, 868.0f, 10.0f, 1.5f);
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
@@ -763,20 +780,46 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.drawText("ARRANGER STYLE ENGINE", 36, 56, 210, 16, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff1c1f24));
-    g.fillRoundedRectangle(32.0f, 368.0f, 976.0f, 222.0f, 6.0f);
+    g.fillRoundedRectangle(32.0f, 390.0f, 1536.0f, 310.0f, 6.0f);
     g.setColour(juce::Colour(0xffff8c24));
     g.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
-    g.drawText("16 TRACKS (TYROS CH9-16: RHY2/DRUM/BASS/CHD1/CHD2/PAD/PHR1/PHR2 | VST3 INSTRUMENTS ONLY)", 44, 374, 920, 18, juce::Justification::left);
+    g.drawText("16 TRACKS  |  SOLO / MUTE  |  VERTICAL LEVEL METERS", 48, 398, 900, 18, juce::Justification::left);
     g.setColour(juce::Colour(0xffff8c24));
-    g.drawText("FIVE-OCTAVE MIDI KEYBOARD  |  C2-C7", 36, 600, 500, 18, juce::Justification::left);
+    g.drawText("FIVE-OCTAVE MIDI KEYBOARD  |  C2-C7", 36, 744, 500, 18, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
-    const float scale = juce::jmin(getWidth() / 1040.0f, getHeight() / 760.0f);
-    const float ox = (getWidth() - 1040.0f * scale) * 0.5f;
-    const float oy = (getHeight() - 760.0f * scale) * 0.5f;
+    const float scale = juce::jmin(getWidth() / 1600.0f, getHeight() / 900.0f);
+    const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
+    const float oy = (getHeight() - 900.0f * scale) * 0.5f;
     g.addTransform(juce::AffineTransform(scale, 0.0f, ox, 0.0f, scale, oy));
-    auto disp = juce::Rectangle<float>(290.0f, 68.0f, 460.0f, 206.0f);
+
+    // Per-track post-fader activity meters. The processor publishes smoothed peak levels.
+    for (int i = 0; i < 16; ++i) {
+        const float level = juce::jlimit(0.0f, 1.0f, processor.tracks[i].outputLevel.load());
+        const float x = 32.0f + static_cast<float>(i) * 96.0f + 69.0f;
+        const float y = 466.0f;
+        const float w = 8.0f;
+        const float h = 150.0f;
+        g.setColour(juce::Colour(0xff080a0c));
+        g.fillRoundedRectangle(x, y, w, h, 3.0f);
+        const float fillH = h * level;
+        if (fillH > 0.5f) {
+            g.setColour(level >= 0.90f ? juce::Colour(0xffef4444)
+                       : level >= 0.68f ? juce::Colour(0xfffacc15)
+                                        : juce::Colour(0xff22c55e));
+            g.fillRoundedRectangle(x, y + h - fillH, w, fillH, 3.0f);
+        }
+        // Fixed scale marks make the level easier to read beside the fader.
+        g.setColour(juce::Colour(0xff69717c));
+        for (int mark = 1; mark < 4; ++mark)
+            g.drawHorizontalLine(juce::roundToInt(y + h * mark / 4.0f), x - 2.0f, x + w + 2.0f);
+        const float peakY = y + h - h * juce::jlimit(0.0f, 1.0f, meterPeakHold[static_cast<size_t>(i)]);
+        g.setColour(juce::Colours::white.withAlpha(0.95f));
+        g.drawHorizontalLine(juce::roundToInt(peakY), x - 2.0f, x + w + 2.0f);
+    }
+
+    auto disp = juce::Rectangle<float>(570.0f, 58.0f, 460.0f, 206.0f);
     const auto dispInt = disp.toNearestInt();
     g.setColour(juce::Colour(0xff090b0e));
     g.fillRoundedRectangle(disp.expanded(4.0f), 6.0f);
@@ -819,10 +862,10 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
 }
 
 void TyrosArrangerEditor::resized() {
-    // Keep the entire instrument panel proportional while allowing smooth resizing.
-    const float scale = juce::jmin(getWidth() / 1040.0f, getHeight() / 760.0f);
-    const float ox = (getWidth() - 1040.0f * scale) * 0.5f;
-    const float oy = (getHeight() - 760.0f * scale) * 0.5f;
+    // Wide keyboard-style control surface: all arranger controls and mixer sit above the keys.
+    const float scale = juce::jmin(getWidth() / 1600.0f, getHeight() / 900.0f);
+    const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
+    const float oy = (getHeight() - 900.0f * scale) * 0.5f;
     auto bounds = [scale, ox, oy](int x, int y, int w, int h) {
         return juce::Rectangle<int>(juce::roundToInt(ox + x * scale),
                                     juce::roundToInt(oy + y * scale),
@@ -830,33 +873,39 @@ void TyrosArrangerEditor::resized() {
                                     juce::roundToInt(h * scale));
     };
 
-    splitLabel.setBounds(bounds(36, 80, 70, 16));
-    splitSlider.setBounds(bounds(36, 98, 70, 82));
-    loadStyBtn.setBounds(bounds(118, 86, 150, 26));
-    scanPluginsBtn.setBounds(bounds(118, 115, 84, 26));
-    vstOptionsBtn.setBounds(bounds(205, 115, 63, 26));
-    autoFillBtn.setBounds(bounds(118, 146, 72, 24));
-    dawSyncBtn.setBounds(bounds(196, 146, 72, 24));
-    liveTrackLabel.setBounds(bounds(36, 194, 100, 18));
-    liveTrackSelector.setBounds(bounds(36, 213, 112, 26));
-    recordArmBtn.setBounds(bounds(154, 213, 92, 26));
-    exportMidiBtn.setBounds(bounds(36, 243, 112, 26));
-    tempoLabel.setBounds(bounds(775, 72, 100, 16));
-    tempoSlider.setBounds(bounds(775, 90, 100, 92));
-    startStopBtn.setBounds(bounds(888, 92, 114, 86));
+    // Left control cluster.
+    splitLabel.setBounds(bounds(36, 82, 76, 16));
+    splitSlider.setBounds(bounds(32, 98, 84, 82));
+    loadStyBtn.setBounds(bounds(132, 84, 164, 28));
+    scanPluginsBtn.setBounds(bounds(132, 118, 94, 26));
+    vstOptionsBtn.setBounds(bounds(232, 118, 88, 26));
+    autoFillBtn.setBounds(bounds(132, 151, 88, 25));
+    dawSyncBtn.setBounds(bounds(226, 151, 88, 25));
+    liveTrackLabel.setBounds(bounds(36, 194, 126, 18));
+    liveTrackSelector.setBounds(bounds(36, 214, 126, 28));
+    recordArmBtn.setBounds(bounds(170, 214, 100, 28));
+    exportMidiBtn.setBounds(bounds(36, 248, 126, 28));
 
+    // Tempo and transport on the right, matching a hardware arranger layout.
+    tempoLabel.setBounds(bounds(1370, 76, 96, 16));
+    tempoSlider.setBounds(bounds(1366, 94, 104, 100));
+    startStopBtn.setBounds(bounds(1480, 102, 90, 78));
+
+    // Style sections form one horizontal row below the top control strip.
     int sx = 36;
     for (int i = 0; i < 12; ++i) {
-        sectionButtons[i].setBounds(bounds(sx, 294, 78, 54));
-        sx += 81;
+        sectionButtons[i].setBounds(bounds(sx, 304, 118, 58));
+        sx += 126;
     }
 
-    int tx = 44;
+    // Sixteen channel strips across the widened mixer. Each fader has its own vertical meter.
     for (int i = 0; i < 16; ++i) {
-        muteButtons[i].setBounds(bounds(tx, 398, 56, 24));
-        volSliders[i].setBounds(bounds(tx + 8, 426, 40, 128));
-        pluginSelectButtons[i].setBounds(bounds(tx, 558, 56, 24));
-        tx += 59;
+        const int tx = 32 + i * 96;
+        trackNameLabels[i].setBounds(bounds(tx, 422, 82, 18));
+        soloButtons[i].setBounds(bounds(tx, 444, 39, 20));
+        muteButtons[i].setBounds(bounds(tx + 42, 444, 40, 20));
+        volSliders[i].setBounds(bounds(tx + 12, 468, 42, 150));
+        pluginSelectButtons[i].setBounds(bounds(tx, 626, 82, 28));
     }
-    pianoKeyboard.setBounds(bounds(24, 610, 992, 130));
+    pianoKeyboard.setBounds(bounds(24, 768, 1552, 112));
 }

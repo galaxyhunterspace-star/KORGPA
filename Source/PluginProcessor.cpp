@@ -607,10 +607,11 @@ void TyrosArrangerProcessor::advanceSectionAtBarBoundary() {
     }
 }
 
-void TyrosArrangerProcessor::triggerInternalVoice(int channel, int note, float velocity, bool noteOn) {
+void TyrosArrangerProcessor::triggerInternalVoice(int trackIndex, int channel, int note, float velocity, bool noteOn) {
+    trackIndex = juce::jlimit(0, 15, trackIndex);
     if (!noteOn) {
         for (auto& v : voices) {
-            if (v.active && v.channel == channel && v.note == note)
+            if (v.active && v.trackIndex == trackIndex && v.channel == channel && v.note == note)
                 v.active = false;
         }
         return;
@@ -619,6 +620,7 @@ void TyrosArrangerProcessor::triggerInternalVoice(int channel, int note, float v
         if (!v.active) {
             v.active = true;
             v.channel = channel;
+            v.trackIndex = trackIndex;
             v.note = note;
             v.phase = 0.0;
             v.velocity = velocity;
@@ -697,7 +699,7 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                 // When no hosted VST is assigned, use the built-in voice generator.
                 // This path is deliberately independent of Record Arm.
                 if (!routedToHostedInstrument) {
-                    triggerInternalVoice(msg.getChannel(), msg.getNoteNumber(),
+                    triggerInternalVoice(liveTrack, msg.getChannel(), msg.getNoteNumber(),
                         msg.isNoteOn() ? msg.getFloatVelocity() : 0.0f,
                         msg.isNoteOn());
                 }
@@ -756,9 +758,9 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 }
                             } else {
                                 if (ev.message.isNoteOn())
-                                    triggerInternalVoice(ch, outNote, ev.message.getFloatVelocity() * tr.volume.load(), true);
+                                    triggerInternalVoice(idx, ch, outNote, ev.message.getFloatVelocity(), true);
                                 else if (ev.message.isNoteOff())
-                                    triggerInternalVoice(ch, outNote, 0.0f, false);
+                                    triggerInternalVoice(idx, ch, outNote, 0.0f, false);
                             }
                         }
                     }
@@ -772,35 +774,49 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         currentBeat = nextBeat;
     }
 
-    auto* left = buffer.getWritePointer(0);
-    auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
-
+    // Render the built-in synth into one mono lane per track so SOLO/MUTE and
+    // individual meters work for internal sounds as well as hosted VST instruments.
+    juce::AudioBuffer<float> internalTrackAudio(16, numSamples);
+    internalTrackAudio.clear();
     for (int s = 0; s < numSamples; ++s) {
-        float sample = 0.0f;
         for (auto& v : voices) {
             if (!v.active) continue;
-            double freq = (v.channel == 10)
+            const double freq = (v.channel == 10)
                 ? 110.0 * v.env + 45.0
                 : juce::MidiMessage::getMidiNoteInHertz(v.note);
-            double inc = freq / currentSampleRate;
-            v.phase += inc;
+            v.phase += freq / currentSampleRate;
             if (v.phase >= 1.0) v.phase -= 1.0;
 
-            float osc = (v.channel == 10)
-                ? (static_cast<float>(std::sin(v.phase * juce::MathConstants<double>::twoPi)) * 0.8f)
-                : (static_cast<float>(v.phase * 2.0 - 1.0) * 0.3f);
-
-            sample += osc * v.velocity * v.env;
+            const float osc = (v.channel == 10)
+                ? static_cast<float>(std::sin(v.phase * juce::MathConstants<double>::twoPi)) * 0.8f
+                : static_cast<float>(v.phase * 2.0 - 1.0) * 0.3f;
+            internalTrackAudio.addSample(juce::jlimit(0, 15, v.trackIndex), s,
+                                         osc * v.velocity * v.env * 0.25f);
             v.env *= (v.channel == 10) ? 0.9985f : 0.9997f;
             if (v.env < 0.001f) v.active = false;
         }
-        left[s] = sample * 0.25f;
-        if (right) right[s] = sample * 0.25f;
     }
+
+    bool anySolo = false;
+    for (const auto& tr : tracks)
+        anySolo = anySolo || tr.solo.load();
 
     juce::AudioBuffer<float> trackAudio(2, numSamples);
     for (int i = 0; i < 16; ++i) {
         auto& tr = tracks[i];
+        const bool audible = !tr.muted.load() && (!anySolo || tr.solo.load());
+        const float gain = tr.volume.load();
+        float peak = 0.0f;
+
+        // Built-in synth lane: meter it independently, then mix only when audible.
+        const float* internal = internalTrackAudio.getReadPointer(i);
+        for (int s = 0; s < numSamples; ++s)
+            peak = juce::jmax(peak, std::abs(internal[s] * gain));
+        if (audible) {
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                buffer.addFrom(ch, 0, internalTrackAudio, i, 0, numSamples, gain);
+        }
+
         const juce::ScopedLock pluginUseGuard(pluginInstanceLock);
         if (tr.pluginInstance != nullptr) {
             trackAudio.clear();
@@ -813,36 +829,39 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                 if (instIns > 0 || instOuts != 2) {
                     juce::AudioBuffer<float> safeBuf(juce::jmax(1, instIns + instOuts), numSamples);
                     safeBuf.clear();
-                    try {
-                        tr.pluginInstance->processBlock(safeBuf, midiForBlock);
-                    } catch (...) {}
-
-                    if (!tr.muted.load()) {
-                        float gain = tr.volume.load();
-                        int startOutCh = juce::jmin(instIns, safeBuf.getNumChannels() - 1);
+                    try { tr.pluginInstance->processBlock(safeBuf, midiForBlock); } catch (...) {}
+                    const int startOutCh = juce::jmin(instIns, safeBuf.getNumChannels() - 1);
+                    for (int ch = 0; ch < instOuts; ++ch) {
+                        const int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
+                        for (int s = 0; s < numSamples; ++s)
+                            peak = juce::jmax(peak, std::abs(safeBuf.getSample(srcCh, s) * gain));
+                    }
+                    if (audible) {
                         for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
-                            int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
-                            if (srcCh >= 0) {
+                            const int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
+                            if (srcCh >= 0)
                                 buffer.addFrom(ch, 0, safeBuf, srcCh, 0, numSamples, gain);
-                            }
                         }
                     }
                 } else {
-                    try {
-                        tr.pluginInstance->processBlock(trackAudio, midiForBlock);
-                    } catch (...) {}
-
-                    if (!tr.muted.load()) {
-                        float gain = tr.volume.load();
-                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
+                    try { tr.pluginInstance->processBlock(trackAudio, midiForBlock); } catch (...) {}
+                    for (int ch = 0; ch < trackAudio.getNumChannels(); ++ch)
+                        for (int s = 0; s < numSamples; ++s)
+                            peak = juce::jmax(peak, std::abs(trackAudio.getSample(ch, s) * gain));
+                    if (audible) {
+                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
                             buffer.addFrom(ch, 0, trackAudio, juce::jmin(ch, trackAudio.getNumChannels() - 1), 0, numSamples, gain);
-                        }
                     }
                 }
             }
         } else {
             tr.pendingMidi.clear();
         }
+
+        // Fast attack / gentle release keeps short notes visible without a stale meter.
+        const float previous = tr.outputLevel.load();
+        const float released = previous * 0.82f;
+        tr.outputLevel.store(juce::jmax(peak, released));
     }
 
     midiMessages.swapWith(outMidi);

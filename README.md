@@ -35,3 +35,9 @@ VST3 instrument creation and `prepareToPlay()` are performed on a dedicated back
 - Pressing or dragging across keys sends MIDI note-on/note-off events through the arranger's existing live-input path.
 - The complete interface can be resized smoothly. Its original layout proportions are preserved, and all controls, track strips, display elements, and the piano keyboard scale together.
 - The editor keeps a fixed aspect ratio so the controls do not become stretched or distorted.
+
+
+## Mixer monitoring and channel control
+- Each of the 16 mixer strips has an independent SOLO and MUTE toggle. Multiple SOLO buttons can be active; when at least one SOLO is active, only soloed tracks reach the master output.
+- Per-track peak meters show the actual generated/hosted audio level after the channel volume control, with a short release tail. Metering remains independent per track for the built-in synth and hosted VST instruments.
+- Track labels remain visible above the controls.

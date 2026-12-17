@@ -142,6 +142,9 @@ private:
 
     std::array<juce::TextButton, 12> sectionButtons;
 
+    std::array<juce::Label, 16> trackNameLabels;
+    std::array<juce::ToggleButton, 16> soloButtons;
+    std::array<float, 16> meterPeakHold{};
     std::array<juce::ToggleButton, 16> muteButtons;
     std::array<juce::Slider, 16> volSliders;
     std::array<juce::TextButton, 16> pluginSelectButtons;

@@ -11,7 +11,9 @@
 
 struct HostedTrackSlot {
     std::atomic<bool> muted{false};
+    std::atomic<bool> solo{false};
     std::atomic<float> volume{0.8f};
+    std::atomic<float> outputLevel{0.0f};
     juce::String hostedPluginName{"INT"};
     std::unique_ptr<juce::AudioPluginInstance> pluginInstance;
     juce::MidiBuffer pendingMidi;
@@ -120,6 +122,7 @@ private:
         bool active = false;
         int note = 0;
         int channel = 1;
+        int trackIndex = 0;
         double phase = 0.0;
         float velocity = 0.0f;
         float env = 0.0f;
@@ -130,7 +133,7 @@ private:
     static juce::File getKnownPluginsFile();
     static juce::File getRememberSettingFile();
     static juce::String getTyrosTrackLabel(int trackIndex);
-    void triggerInternalVoice(int channel, int note, float velocity, bool noteOn);
+    void triggerInternalVoice(int trackIndex, int channel, int note, float velocity, bool noteOn);
     int transposeNoteSTT(int note, int channel) const;
     void advanceSectionAtBarBoundary();
 };
