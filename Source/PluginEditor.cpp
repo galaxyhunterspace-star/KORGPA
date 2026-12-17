@@ -3,32 +3,47 @@
 void Pa1000LookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                                        float sliderPosProportional, float rotaryStartAngle,
                                        float rotaryEndAngle, juce::Slider&) {
-    auto radius = static_cast<float>(juce::jmin(width, height)) * 0.42f;
-    auto centreX = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
-    auto centreY = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
-    auto rx = centreX - radius;
-    auto ry = centreY - radius;
-    auto rw = radius * 2.0f;
+    const float radius = static_cast<float>(juce::jmin(width, height)) * 0.40f;
+    const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
+    const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.46f;
+    const float d = radius * 2.0f;
+    const float left = cx - radius, top = cy - radius;
 
-    g.setColour(juce::Colour(0xff2b2e33));
-    g.fillEllipse(rx - 3.0f, ry - 3.0f, rw + 6.0f, rw + 6.0f);
+    // Deep cast-metal shadow and machined outer bezel.
+    g.setColour(juce::Colours::black.withAlpha(0.78f));
+    g.fillEllipse(left - 4.0f, top + 3.0f, d + 8.0f, d + 8.0f);
+    juce::ColourGradient bezel(juce::Colour(0xffaeb8c2), left, top,
+                               juce::Colour(0xff242a31), left + d, top + d, false);
+    g.setGradientFill(bezel); g.fillEllipse(left - 2.5f, top - 2.5f, d + 5.0f, d + 5.0f);
+    g.setColour(juce::Colour(0xff080b0f)); g.drawEllipse(left - 2.5f, top - 2.5f, d + 5.0f, d + 5.0f, 1.4f);
 
-    juce::ColourGradient grad(juce::Colour(0xffe2e6ec), rx, ry,
-                            juce::Colour(0xff6b727d), rx + rw, ry + rw, false);
-    g.setGradientFill(grad);
-    g.fillEllipse(rx, ry, rw, rw);
+    juce::ColourGradient face(juce::Colour(0xff626d79), left, top,
+                              juce::Colour(0xff111820), left + d, top + d, false);
+    g.setGradientFill(face); g.fillEllipse(left, top, d, d);
+    g.setColour(juce::Colour(0xffaab7c4).withAlpha(0.8f)); g.drawEllipse(left + 3.0f, top + 3.0f, d - 6.0f, d - 6.0f, 1.0f);
 
-    g.setColour(juce::Colour(0xff181a1e));
-    g.drawEllipse(rx, ry, rw, rw, 1.5f);
+    // Illuminated scale marks around the knob.
+    const float start = rotaryStartAngle, end = rotaryEndAngle;
+    for (int i = 0; i <= 20; ++i) {
+        const float t = static_cast<float>(i) / 20.0f;
+        const float a = start + t * (end - start);
+        const float r1 = radius + 5.0f, r2 = radius + (i % 5 == 0 ? 11.0f : 8.0f);
+        const auto p1 = juce::Point<float>(cx + std::cos(a) * r1, cy + std::sin(a) * r1);
+        const auto p2 = juce::Point<float>(cx + std::cos(a) * r2, cy + std::sin(a) * r2);
+        g.setColour(t <= sliderPosProportional ? juce::Colour(0xff45caff) : juce::Colour(0xff8995a1));
+        g.drawLine(p1.x, p1.y, p2.x, p2.y, i % 5 == 0 ? 2.0f : 1.0f);
+    }
 
-    auto angle = rotaryStartAngle + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
-    juce::Path p;
-    p.addRectangle(-1.8f, -radius + 4.0f, 3.6f, radius * 0.45f);
-    p.applyTransform(juce::AffineTransform::rotation(angle).translated(centreX, centreY));
-    g.setColour(juce::Colour(0xff299ed6));
-    g.fillPath(p);
+    // Raised central cap with a bright indicator and subtle specular highlight.
+    const float a = start + sliderPosProportional * (end - start);
+    juce::ColourGradient cap(juce::Colour(0xffdce4ec), cx - radius * 0.45f, cy - radius * 0.5f,
+                             juce::Colour(0xff3d4854), cx + radius * 0.45f, cy + radius * 0.5f, false);
+    g.setGradientFill(cap); g.fillEllipse(cx - radius * 0.70f, cy - radius * 0.70f, radius * 1.40f, radius * 1.40f);
+    g.setColour(juce::Colour(0xff080b0e)); g.drawEllipse(cx - radius * 0.70f, cy - radius * 0.70f, radius * 1.40f, radius * 1.40f, 1.2f);
+    const juce::Point<float> tip(cx + std::cos(a) * radius * 0.52f, cy + std::sin(a) * radius * 0.52f);
+    g.setColour(juce::Colour(0xff54dcff)); g.drawLine(cx, cy, tip.x, tip.y, 3.2f);
+    g.setColour(juce::Colours::white.withAlpha(0.8f)); g.fillEllipse(cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
 }
-
 void Pa1000LookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                                       float sliderPos, float, float,
                                       const juce::Slider::SliderStyle, juce::Slider&) {
@@ -68,34 +83,31 @@ void Pa1000LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& bu
                                            bool shouldDrawButtonAsHighlighted,
                                            bool shouldDrawButtonAsDown) {
     auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
-    bool isOn = button.getToggleState();
-    bool activeState = isOn || shouldDrawButtonAsDown || static_cast<bool>(button.getProperties()["activeSection"]);
-
+    const bool active = button.getToggleState() || shouldDrawButtonAsDown
+                        || static_cast<bool>(button.getProperties()["activeSection"]);
     const auto caption = button.getButtonText().toUpperCase();
-    juce::Colour base(0xff202832);
-    juce::Colour edge(0xff596675);
-    if (caption.contains("MUTE")) {
-        base = activeState ? juce::Colour(0xff9f252c) : juce::Colour(0xff25272c);
-        edge = activeState ? juce::Colour(0xffff7474) : juce::Colour(0xff515761);
-    } else if (caption.contains("SOLO")) {
-        base = activeState ? juce::Colour(0xffb77a16) : juce::Colour(0xff252a31);
-        edge = activeState ? juce::Colour(0xffffd477) : juce::Colour(0xff59616d);
-    } else if (activeState) {
-        base = juce::Colour(0xff12699c);
-        edge = juce::Colour(0xff54c7ff);
-    } else if (shouldDrawButtonAsHighlighted) {
-        base = juce::Colour(0xff394654);
-    }
-    juce::ColourGradient buttonGrad(base.brighter(0.28f), bounds.getX(), bounds.getY(),
-                                    base.darker(0.38f), bounds.getX(), bounds.getBottom(), false);
-    g.setGradientFill(buttonGrad);
-    g.fillRoundedRectangle(bounds, 4.0f);
-    g.setColour(edge);
-    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
-    g.setColour(activeState ? juce::Colour(0xff55e6ff) : juce::Colour(0xff111820));
-    g.fillEllipse(bounds.getCentreX() - 2.5f, bounds.getY() + 3.0f, 5.0f, 3.0f);
-}
+    juce::Colour base(0xff263442), rim(0xff8293a3), glow(0xff55cfff);
+    if (caption.contains("MUTE")) { base = active ? juce::Colour(0xffa82d35) : juce::Colour(0xff292b31); rim = active ? juce::Colour(0xffff8585) : juce::Colour(0xff59616d); glow = juce::Colour(0xffff555d); }
+    else if (caption.contains("SOLO")) { base = active ? juce::Colour(0xffb77a19) : juce::Colour(0xff30343a); rim = active ? juce::Colour(0xffffd477) : juce::Colour(0xff697583); glow = juce::Colour(0xffffc34f); }
+    else if (active) { base = juce::Colour(0xff126f9f); rim = juce::Colour(0xff72d8ff); }
+    else if (shouldDrawButtonAsHighlighted) base = base.brighter(0.28f);
 
+    g.setColour(juce::Colours::black.withAlpha(0.82f)); g.fillRoundedRectangle(bounds.translated(0.0f, 2.5f), 5.0f);
+    juce::ColourGradient body(base.brighter(0.48f), bounds.getX(), bounds.getY(),
+                              base.darker(0.62f), bounds.getX(), bounds.getBottom(), false);
+    g.setGradientFill(body); g.fillRoundedRectangle(bounds, 5.0f);
+    g.setColour(rim); g.drawRoundedRectangle(bounds, 5.0f, 1.2f);
+    g.setColour(juce::Colours::white.withAlpha(active ? 0.42f : 0.24f));
+    g.drawHorizontalLine(juce::roundToInt(bounds.getY() + 2.0f), bounds.getX() + 5.0f, bounds.getRight() - 5.0f);
+    g.setColour(juce::Colour(0xff080d12).withAlpha(0.85f));
+    g.drawHorizontalLine(juce::roundToInt(bounds.getBottom() - 2.0f), bounds.getX() + 5.0f, bounds.getRight() - 5.0f);
+    if (active) {
+        g.setColour(glow.withAlpha(0.18f)); g.fillRoundedRectangle(bounds.reduced(2.0f), 3.5f);
+        g.setColour(glow); g.fillEllipse(bounds.getCentreX() - 2.4f, bounds.getY() + 3.0f, 4.8f, 3.0f);
+    } else {
+        g.setColour(juce::Colour(0xff0d151d)); g.fillEllipse(bounds.getCentreX() - 2.0f, bounds.getY() + 3.0f, 4.0f, 2.5f);
+    }
+}
 void VstPathsOptionsWindow::ContentComponent::StringListModel::paintListBoxItem(
     int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected) {
     if (rowNumber < 0 || rowNumber >= items.size()) return;
@@ -267,6 +279,31 @@ void HostedPluginEditorWindow::closeButtonPressed()
     setVisible(false);
 }
 
+PanelResizeGrip::PanelResizeGrip(std::function<void(float, float)> dragCallback)
+    : callback(std::move(dragCallback)) {
+    setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+    setTooltip("Przeciągnij, aby zmienić rozmiar zawartości tego panelu");
+}
+
+void PanelResizeGrip::paint(juce::Graphics& g) {
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    juce::ColourGradient grad(juce::Colour(0xffe4edf5), r.getX(), r.getY(),
+                              juce::Colour(0xff56616d), r.getRight(), r.getBottom(), false);
+    g.setGradientFill(grad); g.fillRoundedRectangle(r, 3.0f);
+    g.setColour(juce::Colour(0xff111820)); g.drawRoundedRectangle(r, 3.0f, 1.0f);
+    g.setColour(juce::Colour(0xff263746));
+    for (int i = 0; i < 3; ++i)
+        g.drawLine(r.getRight() - 4.0f - i * 3.0f, r.getBottom() - 3.0f,
+                   r.getRight() - 3.0f, r.getBottom() - 4.0f - i * 3.0f, 1.0f);
+}
+
+void PanelResizeGrip::mouseDown(const juce::MouseEvent& e) { lastPosition = e.position; }
+void PanelResizeGrip::mouseDrag(const juce::MouseEvent& e) {
+    const auto delta = e.position - lastPosition;
+    lastPosition = e.position;
+    if (callback) callback(delta.x, delta.y);
+}
+
 FiveOctaveKeyboard::FiveOctaveKeyboard(std::function<void(int, bool)> noteCallback)
     : callback(std::move(noteCallback))
 {
@@ -365,7 +402,12 @@ void FiveOctaveKeyboard::mouseExit(const juce::MouseEvent&) { updateHeldNote(-1)
 
 TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     : AudioProcessorEditor(&p), processor(p),
-      pianoKeyboard([this](int note, bool isDown) { processor.handleVirtualKeyNote(note, isDown); })
+      pianoKeyboard([this](int note, bool isDown) { processor.handleVirtualKeyNote(note, isDown); }),
+      leftPanelGrip([this](float dx, float dy) { panelZoom[0] = juce::jlimit(0.80f, 1.06f, panelZoom[0] + (dx + dy) * 0.0025f); resized(); repaint(); }),
+      mixerPanelGrip([this](float dx, float dy) { panelZoom[1] = juce::jlimit(0.80f, 1.05f, panelZoom[1] + (dx + dy) * 0.0025f); resized(); repaint(); }),
+      displayPanelGrip([this](float dx, float dy) { panelZoom[2] = juce::jlimit(0.80f, 1.08f, panelZoom[2] + (dx + dy) * 0.0025f); resized(); repaint(); }),
+      sectionPanelGrip([this](float dx, float dy) { panelZoom[3] = juce::jlimit(0.80f, 1.18f, panelZoom[3] + (dx + dy) * 0.0025f); resized(); repaint(); }),
+      keyboardPanelGrip([this](float dx, float dy) { panelZoom[4] = juce::jlimit(0.80f, 1.18f, panelZoom[4] + (dx + dy) * 0.0025f); resized(); repaint(); })
 {
     setResizable(true, true);
     setResizeLimits(1120, 490, 2600, 1138);
@@ -499,6 +541,11 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(exportMidiBtn);
     addAndMakeVisible(pianoKeyboard);
+    addAndMakeVisible(leftPanelGrip);
+    addAndMakeVisible(mixerPanelGrip);
+    addAndMakeVisible(displayPanelGrip);
+    addAndMakeVisible(sectionPanelGrip);
+    addAndMakeVisible(keyboardPanelGrip);
 
     static const char* secNames[12] = {
         "INTRO 1", "INTRO 2",
@@ -861,7 +908,9 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
         g.setColour(juce::Colour(0xff080a0c));
     }
 
-    // Screen glass and the live arranger status page.
+    // Screen glass and live arranger status. Its scale is independently adjustable.
+    g.saveState();
+    g.addTransform(juce::AffineTransform::scale(panelZoom[2], panelZoom[2], 850.0f, 38.0f));
     auto disp = juce::Rectangle<float>(866, 59, 406, 184);
     g.setColour(juce::Colour(0xff03070b)); g.fillRoundedRectangle(disp.expanded(5), 7);
     juce::ColourGradient screen(juce::Colour(0xff173b59), disp.getX(), disp.getY(),
@@ -881,6 +930,8 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(0xffb8c8d6)); g.setFont(juce::Font(juce::FontOptions(11)));
     g.drawText("SECTION  " + getSectionName(processor.currentSection), 880, 190, 250, 18, juce::Justification::left);
     g.drawText(processor.isPlaying.load() ? "PLAYING" : "STOPPED", 1130, 190, 120, 18, juce::Justification::right);
+
+    g.restoreState();
 
     // Engraved track bank headings and two rows of eight channel strips.
     g.setColour(juce::Colour(0xff87939e)); g.setFont(juce::Font(juce::FontOptions(8).withStyle("Bold")));
@@ -907,10 +958,11 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
         const float level = juce::jlimit(0.0f, 1.0f, (db + 54.0f) / 54.0f);
         const int col = i % 8;
         const int row = i / 8;
-        const float x = 316.0f + static_cast<float>(col) * 65.0f + 54.0f;
-        const float y = 83.0f + static_cast<float>(row) * 104.0f;
-        const float w = 6.0f;
-        const float h = 43.0f;
+        const float q = panelZoom[1];
+        const float x = 308.0f + (316.0f + static_cast<float>(col) * 65.0f + 54.0f - 308.0f) * q;
+        const float y = 38.0f + (83.0f + static_cast<float>(row) * 104.0f - 38.0f) * q;
+        const float w = 6.0f * q;
+        const float h = 43.0f * q;
         g.setColour(juce::Colour(0xff080a0c));
         g.fillRoundedRectangle(x, y, w, h, 3.0f);
         // Segmented LED ladder: green, amber and red zones like a hardware mixer.
@@ -947,42 +999,50 @@ void TyrosArrangerEditor::resized() {
         return juce::Rectangle<int>(juce::roundToInt(ox+x*scale), juce::roundToInt(oy+y*scale),
                                     juce::roundToInt(w*scale), juce::roundToInt(h*scale));
     };
+    auto z = [&](int x, int y, int w, int h, int panel, float anchorX, float anchorY) {
+        const float q = panelZoom[static_cast<size_t>(panel)];
+        const int xx = juce::roundToInt(anchorX + (x - anchorX) * q);
+        const int yy = juce::roundToInt(anchorY + (y - anchorY) * q);
+        return b(xx, yy, juce::roundToInt(w*q), juce::roundToInt(h*q));
+    };
 
-    // Left performance controls: a compact keyboard-instrument control cluster.
-    splitLabel.setBounds(b(42, 66, 70, 14));
-    splitSlider.setBounds(b(38, 82, 82, 72));
-    loadStyBtn.setBounds(b(132, 66, 148, 25));
-    scanPluginsBtn.setBounds(b(132, 98, 88, 23));
-    vstOptionsBtn.setBounds(b(224, 98, 68, 23));
-    autoFillBtn.setBounds(b(132, 128, 88, 22));
-    dawSyncBtn.setBounds(b(224, 128, 68, 22));
-    liveTrackLabel.setBounds(b(42, 178, 100, 14));
-    liveTrackSelector.setBounds(b(42, 194, 94, 24));
-    recordArmBtn.setBounds(b(142, 194, 92, 24));
-    exportMidiBtn.setBounds(b(238, 194, 54, 24));
+    splitLabel.setBounds(z(42, 66, 70, 14, 0, 28, 38));
+    splitSlider.setBounds(z(38, 82, 82, 72, 0, 28, 38));
+    loadStyBtn.setBounds(z(132, 66, 148, 25, 0, 28, 38));
+    scanPluginsBtn.setBounds(z(132, 98, 88, 23, 0, 28, 38));
+    vstOptionsBtn.setBounds(z(224, 98, 68, 23, 0, 28, 38));
+    autoFillBtn.setBounds(z(132, 128, 88, 22, 0, 28, 38));
+    dawSyncBtn.setBounds(z(224, 128, 68, 22, 0, 28, 38));
+    liveTrackLabel.setBounds(z(42, 178, 100, 14, 0, 28, 38));
+    liveTrackSelector.setBounds(z(42, 194, 94, 24, 0, 28, 38));
+    recordArmBtn.setBounds(z(142, 194, 92, 24, 0, 28, 38));
+    exportMidiBtn.setBounds(z(238, 194, 54, 24, 0, 28, 38));
 
-    // 16 physical-style channel strips in two banks of eight.
     for (int i=0; i<16; ++i) {
         const int col=i%8, row=i/8;
         const int x=316+col*65, y=57+row*104;
-        trackNameLabels[i].setBounds(b(x, y, 60, 14));
-        soloButtons[i].setBounds(b(x, y+15, 28, 16));
-        muteButtons[i].setBounds(b(x+30, y+15, 30, 16));
-        volSliders[i].setBounds(b(x+5, y+33, 42, 48));
-        pluginSelectButtons[i].setBounds(b(x, y+82, 60, 17));
+        trackNameLabels[i].setBounds(z(x, y, 60, 14, 1, 308, 38));
+        soloButtons[i].setBounds(z(x, y+15, 28, 16, 1, 308, 38));
+        muteButtons[i].setBounds(z(x+30, y+15, 30, 16, 1, 308, 38));
+        volSliders[i].setBounds(z(x+5, y+33, 42, 48, 1, 308, 38));
+        pluginSelectButtons[i].setBounds(z(x, y+82, 60, 17, 1, 308, 38));
     }
 
-    // Right-side encoder, tempo and registration controls.
     tempoLabel.setBounds(b(1312, 66, 76, 14));
     tempoSlider.setBounds(b(1308, 82, 82, 82));
     startStopBtn.setBounds(b(1398, 88, 78, 42));
-    // These controls remain visible and functional as the right-side instrument utility bank.
     liveTrackSelector.setTooltip("Select MIDI input track");
 
-    // Twelve arranger section buttons in two compact rows, like illuminated hardware keys.
     for (int i=0; i<12; ++i) {
         const int row=i/6, col=i%6;
-        sectionButtons[i].setBounds(b(420+col*126, 310+row*34, 116, 28));
+        sectionButtons[i].setBounds(z(420+col*126, 310+row*34, 116, 28, 3, 28, 270));
     }
-    pianoKeyboard.setBounds(b(34, 492, 1532, 158));
+    pianoKeyboard.setBounds(z(34, 492, 1532, 158, 4, 24, 466));
+
+    // Visible corner grips are the direct manipulation handles for each area.
+    leftPanelGrip.setBounds(b(278, 238, 18, 18));
+    mixerPanelGrip.setBounds(b(822, 238, 18, 18));
+    displayPanelGrip.setBounds(b(1270, 238, 18, 18));
+    sectionPanelGrip.setBounds(b(1552, 366, 18, 18));
+    keyboardPanelGrip.setBounds(b(1552, 646, 18, 18));
 }

@@ -78,3 +78,11 @@ These changes are source-level updates. They still require a Windows/JUCE build 
 - The style parser excludes Program Change and Bank Select (CC 0/32) events while building playback sections. The processor also applies a defensive filter before routing to a VSTi or MIDI output.
 - Mixer labels always show the track/arranger-part name, not the voice selected by the imported style. Loading or changing a style does not replace these labels.
 - Other performance controllers remain available; this change only suppresses style-originated voice-selection messages.
+
+## Independent panel sizing
+The editor now includes small metallic drag grips at the lower-right corner of the
+left control bay, mixer, main display, arranger-section bank and keyboard. Drag a
+grip to enlarge or reduce the controls/content in that area independently. The
+main editor window remains resizable as before. Rotary controls use a machined
+bezel, illuminated scale marks and a raised pointer; buttons use layered bevels,
+metallic highlights and active-state illumination.

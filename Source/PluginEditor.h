@@ -83,6 +83,19 @@ private:
 };
 
 
+
+// Small draggable grip used to independently resize a functional panel.
+class PanelResizeGrip : public juce::Component {
+public:
+    explicit PanelResizeGrip(std::function<void(float, float)> dragCallback);
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+private:
+    std::function<void(float, float)> callback;
+    juce::Point<float> lastPosition;
+};
+
 // Five-octave on-screen MIDI keyboard (C2-C7).
 class FiveOctaveKeyboard : public juce::Component {
 public:
@@ -140,6 +153,14 @@ private:
     juce::ToggleButton recordArmBtn{"REC ARM"};
     juce::TextButton exportMidiBtn{"EXPORT MIDI"};
     FiveOctaveKeyboard pianoKeyboard;
+
+    // Independent content zoom for the main functional areas.
+    std::array<float, 5> panelZoom{{1.0f, 1.0f, 1.0f, 1.0f, 1.0f}};
+    PanelResizeGrip leftPanelGrip;
+    PanelResizeGrip mixerPanelGrip;
+    PanelResizeGrip displayPanelGrip;
+    PanelResizeGrip sectionPanelGrip;
+    PanelResizeGrip keyboardPanelGrip;
 
     std::array<juce::TextButton, 12> sectionButtons;
 
