@@ -582,15 +582,15 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
     if (numTypes == 0) {
         menu.addItem(2, "Brak zeskanowanych instrumentow (kliknij SCAN VSTi)", false);
     } else {
-        for (const auto* desc : processor.knownPlugins.getTypes()) {
-            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc))
+        for (const auto& desc : processor.knownPlugins.getTypes()) {
+            if (!TyrosArrangerProcessor::isInstrumentPlugin(desc))
                 continue;
 
-            const bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name && hasLoadedPlugin);
+            const bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc.name && hasLoadedPlugin);
             const int itemId = 100 + static_cast<int>(instrumentDescriptions.size());
-            const juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
+            const juce::String label = desc.name + " [" + desc.pluginFormatName + "]";
             menu.addItem(itemId, label, true, isSelected);
-            instrumentDescriptions.push_back(*desc);
+            instrumentDescriptions.push_back(desc);
         }
     }
 
@@ -758,6 +758,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     const float oy = (getHeight() - 760.0f * scale) * 0.5f;
     g.addTransform(juce::AffineTransform(scale, 0.0f, ox, 0.0f, scale, oy));
     auto disp = juce::Rectangle<float>(290.0f, 68.0f, 460.0f, 206.0f);
+    const auto dispInt = disp.toNearestInt();
     g.setColour(juce::Colour(0xff090b0e));
     g.fillRoundedRectangle(disp.expanded(4.0f), 6.0f);
     g.setColour(juce::Colour(0xff262a30));
@@ -768,34 +769,34 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::black);
     g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
     g.drawText("TYROS STYLE  |  " + juce::String(processor.isPlaying.load() ? "PLAY" : "STOP"),
-               disp.getX() + 10.0f, disp.getY(), 240.0f, 24.0f, juce::Justification::left);
+               dispInt.getX() + 10, dispInt.getY(), 240, 24, juce::Justification::left);
     g.drawText("BPM: " + juce::String(static_cast<int>(processor.tempoBPM.load())),
-               disp.getRight() - 110.0f, disp.getY(), 100.0f, 24.0f, juce::Justification::right);
+               dispInt.getRight() - 110, dispInt.getY(), 100, 24, juce::Justification::right);
 
     g.setColour(juce::Colour(0xffff9d3b));
     g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
-    g.drawText("STYLE:", disp.getX() + 12.0f, disp.getY() + 34.0f, 70.0f, 18.0f, juce::Justification::left);
+    g.drawText("STYLE:", dispInt.getX() + 12, dispInt.getY() + 34, 70, 18, juce::Justification::left);
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(15.0f).withStyle("Bold")));
-    g.drawText(processor.loadedStyleName, disp.getX() + 75.0f, disp.getY() + 32.0f, 370.0f, 22.0f, juce::Justification::left);
+    g.drawText(processor.loadedStyleName, dispInt.getX() + 75, dispInt.getY() + 32, 370, 22, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff38b6ff));
     g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
     g.drawText("SECTION: " + getSectionName(processor.currentSection),
-               disp.getX() + 12.0f, disp.getY() + 62.0f, 230.0f, 22.0f, juce::Justification::left);
+               dispInt.getX() + 12, dispInt.getY() + 62, 230, 22, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff00e676));
     g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
     g.drawText("CHORD: " + processor.currentChord.name,
-               disp.getX() + 12.0f, disp.getY() + 94.0f, 436.0f, 36.0f, juce::Justification::left);
+               dispInt.getX() + 12, dispInt.getY() + 94, 436, 36, juce::Justification::left);
 
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
                " | VST3i: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
-               disp.getX() + 12.0f, disp.getBottom() - 28.0f, 436.0f, 20.0f, juce::Justification::left);
+               dispInt.getX() + 12, dispInt.getBottom() - 28, 436, 20, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::resized() {

@@ -2,6 +2,24 @@
 #include "PluginEditor.h"
 #include <cmath>
 #include <algorithm>
+#include <utility>
+
+namespace {
+class LambdaThreadPoolJob final : public juce::ThreadPoolJob {
+public:
+    explicit LambdaThreadPoolJob(std::function<void()> function)
+        : juce::ThreadPoolJob("Tyros Arranger VSTi loader"), task(std::move(function)) {}
+
+    JobStatus runJob() override {
+        if (task)
+            task();
+        return jobHasFinished;
+    }
+
+private:
+    std::function<void()> task;
+};
+}
 
 TyrosArrangerProcessor::TyrosArrangerProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
@@ -33,9 +51,9 @@ bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& d
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
     std::vector<juce::PluginDescription> toRemove;
-    for (const auto* desc : knownPlugins.getTypes()) {
-        if (desc != nullptr && !isInstrumentPlugin(*desc))
-            toRemove.push_back(*desc);
+    for (const auto& desc : knownPlugins.getTypes()) {
+        if (!isInstrumentPlugin(desc))
+            toRemove.push_back(desc);
     }
     for (const auto& desc : toRemove)
         knownPlugins.removeType(desc);
@@ -297,9 +315,8 @@ void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
     {
         const juce::ScopedLock publishLock(pluginLoadLock);
         knownPlugins.clear();
-        for (const auto* description : discoveredInstruments.getTypes())
-            if (description != nullptr)
-                knownPlugins.addType(*description);
+        for (const auto& description : discoveredInstruments.getTypes())
+            knownPlugins.addType(description);
     }
 
     if (lastPluginError.isEmpty() || failedModules > 0) {
@@ -329,7 +346,7 @@ bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::Plug
     }
 
     const auto description = desc;
-    pluginLoadThread.addJob([this, trackIndex, description, completion = std::move(completion)]() mutable {
+    pluginLoadThread.addJob(new LambdaThreadPoolJob([this, trackIndex, description, completion = std::move(completion)]() mutable {
         juce::String errorMessage;
         std::unique_ptr<juce::AudioPluginInstance> instance;
         const double sr = (currentSampleRate > 1000.0) ? currentSampleRate : 44100.0;
@@ -378,7 +395,7 @@ bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::Plug
                 completion(succeeded, errorMessage);
             });
         }
-    }, true);
+    }), true);
 
     return true; // Request accepted; completion is reported asynchronously.
 }
