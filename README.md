@@ -56,3 +56,13 @@ To jest aktualizacja kodu źródłowego projektu. Kompilacja VST3/Standalone wym
 - Program Change and bank-select controller events from the embedded MIDI stream are forwarded to hosted instruments and the plug-in MIDI output. Mixer labels show the detected Program Change number for each channel when present.
 - Yamaha-specific CASM voice metadata is not decoded yet. A displayed Program Change is the MIDI program number from the embedded SMF stream, not a guaranteed Yamaha MegaVoice/Super Articulation preset name.
 - VST2 scanning/hosting remains disabled in this package. Enabling it requires a compatible VST2 SDK setup for JUCE and a build configured for VST2 hosting; merely adding a DLL folder cannot activate it.
+
+
+## VSTi per-track routing update
+- Hosted VSTi instances retain their own declared audio bus layout; the host no longer forces every instrument to 0-in/2-out or enables every auxiliary bus.
+- Audio processing allocates the JUCE input-plus-output channel buffer from the instance's actual channel counts and mixes mono/stereo outputs safely into the host output.
+- Each arranger lane sends its own MIDI to its hosted single-part instrument on MIDI channel 1. This addresses common VSTi presets that only listen on channel 1 while the arranger's external MIDI output preserves the original style/live MIDI channels.
+- Style Note On/Off, Program Change, controllers, pitch wheel, aftertouch and channel pressure are forwarded to the hosted instrument.
+- The front panel uses a more restrained professional keyboard palette, clearer channel-bay labeling and retains the wide low-profile layout, physical-style faders, adjacent vertical LED meters and five-octave keyboard.
+
+These changes are source-level updates. They still require a Windows/JUCE build and real DAW tests with mono, stereo and multi-bus VSTi instruments.

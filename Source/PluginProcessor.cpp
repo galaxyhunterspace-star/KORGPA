@@ -411,8 +411,9 @@ bool TyrosArrangerProcessor::loadPluginForTrack(int trackIndex, const juce::Plug
 
         if (instance != nullptr) {
             try {
-                instance->enableAllBuses();
-                instance->setPlayConfigDetails(0, 2, sr, bs);
+                // Keep the instrument's declared bus layout. Forcing 0-in/2-out
+                // breaks some VST3 instruments (mono outs, aux buses, or custom layouts).
+                // The processing path below adapts its buffer to the actual bus counts.
                 instance->prepareToPlay(sr, bs);
             } catch (...) {
                 errorMessage = "Blad inicjalizacji instrumentu: " + description.name;
@@ -517,7 +518,8 @@ void TyrosArrangerProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     const juce::ScopedLock pluginGuard(pluginInstanceLock);
     for (auto& tr : tracks) {
         if (tr.pluginInstance != nullptr) {
-            tr.pluginInstance->setPlayConfigDetails(0, 2, sampleRate, samplesPerBlock);
+            // Do not overwrite a hosted instrument's own bus configuration here.
+            // Re-prepare it with the new host rate/block size while preserving layout.
             tr.pluginInstance->prepareToPlay(sampleRate, samplesPerBlock);
         }
     }
@@ -691,7 +693,12 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                 {
                     const juce::ScopedLock pluginGuard(pluginInstanceLock);
                     if (targetTrack.pluginInstance != nullptr) {
-                        targetTrack.pendingMidi.addEvent(msg, metadata.samplePosition);
+                        // Each arranger lane owns one instrument instance. Many single-part
+                        // VSTi presets listen on MIDI channel 1 only, so normalize the lane's
+                        // incoming notes for the hosted instance. The DAW output below keeps
+                        // the original incoming MIDI channel unchanged.
+                        auto instrumentMessage = msg.withChannel(1);
+                        targetTrack.pendingMidi.addEvent(instrumentMessage, metadata.samplePosition);
                         routedToHostedInstrument = true;
                     }
                 }
@@ -753,12 +760,14 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                             // Change and bank-select controllers carry the style's voice setup.
                             if (tr.pluginInstance != nullptr) {
                                 if (ev.message.isNoteOn()) {
-                                    float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity() * tr.volume.load());
-                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(ch, outNote, vel), samplePos);
+                                    const float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity());
+                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(1, outNote, vel), samplePos);
                                 } else if (ev.message.isNoteOff()) {
-                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(ch, outNote), samplePos);
-                                } else if (ev.message.isProgramChange() || ev.message.isController()) {
-                                    tr.pendingMidi.addEvent(ev.message, samplePos);
+                                    tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(1, outNote), samplePos);
+                                } else if (ev.message.isProgramChange() || ev.message.isController()
+                                           || ev.message.isPitchWheel() || ev.message.isAftertouch()
+                                           || ev.message.isChannelPressure()) {
+                                    tr.pendingMidi.addEvent(ev.message.withChannel(1), samplePos);
                                 }
                             } else {
                                 if (ev.message.isNoteOn())
@@ -829,34 +838,33 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             juce::MidiBuffer midiForBlock;
             midiForBlock.swapWith(tr.pendingMidi);
 
-            const int instIns = tr.pluginInstance->getTotalNumInputChannels();
-            const int instOuts = tr.pluginInstance->getTotalNumOutputChannels();
+            const int instIns = juce::jmax(0, tr.pluginInstance->getTotalNumInputChannels());
+            const int instOuts = juce::jmax(0, tr.pluginInstance->getTotalNumOutputChannels());
             if (instOuts > 0) {
-                if (instIns > 0 || instOuts != 2) {
-                    juce::AudioBuffer<float> safeBuf(juce::jmax(1, instIns + instOuts), numSamples);
-                    safeBuf.clear();
-                    try { tr.pluginInstance->processBlock(safeBuf, midiForBlock); } catch (...) {}
-                    const int startOutCh = juce::jmin(instIns, safeBuf.getNumChannels() - 1);
-                    for (int ch = 0; ch < instOuts; ++ch) {
-                        const int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
-                        for (int s = 0; s < numSamples; ++s)
-                            peak = juce::jmax(peak, std::abs(safeBuf.getSample(srcCh, s) * gain));
-                    }
-                    if (audible) {
-                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
-                            const int srcCh = juce::jmin(startOutCh + ch, safeBuf.getNumChannels() - 1);
-                            if (srcCh >= 0)
-                                buffer.addFrom(ch, 0, safeBuf, srcCh, 0, numSamples, gain);
-                        }
-                    }
-                } else {
-                    try { tr.pluginInstance->processBlock(trackAudio, midiForBlock); } catch (...) {}
-                    for (int ch = 0; ch < trackAudio.getNumChannels(); ++ch)
-                        for (int s = 0; s < numSamples; ++s)
-                            peak = juce::jmax(peak, std::abs(trackAudio.getSample(ch, s) * gain));
-                    if (audible) {
-                        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-                            buffer.addFrom(ch, 0, trackAudio, juce::jmin(ch, trackAudio.getNumChannels() - 1), 0, numSamples, gain);
+                // JUCE processors receive a buffer containing input channels followed
+                // by output channels. Build exactly that layout instead of assuming stereo.
+                juce::AudioBuffer<float> pluginBuffer(juce::jmax(1, instIns + instOuts), numSamples);
+                pluginBuffer.clear();
+                try {
+                    tr.pluginInstance->processBlock(pluginBuffer, midiForBlock);
+                } catch (...) {
+                    // Keep the host alive if a third-party plug-in throws from processBlock.
+                    pluginBuffer.clear();
+                }
+
+                const int outputStart = instIns;
+                const int hostChannels = buffer.getNumChannels();
+                for (int s = 0; s < numSamples; ++s) {
+                    float samplePeak = 0.0f;
+                    for (int ch = 0; ch < instOuts; ++ch)
+                        samplePeak = juce::jmax(samplePeak, std::abs(pluginBuffer.getSample(outputStart + ch, s) * gain));
+                    peak = juce::jmax(peak, samplePeak);
+                }
+
+                if (audible && hostChannels > 0) {
+                    for (int ch = 0; ch < hostChannels; ++ch) {
+                        const int sourceChannel = outputStart + juce::jmin(ch, instOuts - 1);
+                        buffer.addFrom(ch, 0, pluginBuffer, sourceChannel, 0, numSamples, gain);
                     }
                 }
             }
