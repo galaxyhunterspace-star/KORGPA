@@ -352,7 +352,7 @@ void TyrosArrangerEditor::triggerAsyncScan() {
             if (safeThis == nullptr) return;
             safeThis->scanPluginsBtn.setEnabled(true);
             safeThis->scanPluginsBtn.setButtonText("SCAN VSTi");
-            juce::String msg = "Znaleziono instrumentow (VST3 / VSTi .dll): " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
+            juce::String msg = "Znaleziono instrumentow (VST3 / VSTi .dll): " + juce::String(safeThis->processor.knownPlugins.size());
             if (safeThis->processor.lastPluginError.isNotEmpty()) {
                 msg += "\nUwaga: " + safeThis->processor.lastPluginError;
             }
@@ -378,18 +378,21 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
     menu.addItem(1, "Wbudowane brzmienie (INT)", true, processor.tracks[trackIndex].pluginInstance == nullptr);
     menu.addSeparator();
 
-    const int numTypes = processor.knownPlugins.getNumTypes();
+    const int numTypes = processor.knownPlugins.size();
     if (numTypes == 0) {
         menu.addItem(2, "Brak zeskanowanych instrumentow (kliknij SCAN VSTi)", false);
     } else {
-        for (int i = 0; i < numTypes; ++i) {
-            auto desc = processor.knownPlugins.getType(i);
-            if (desc == nullptr || !TyrosArrangerProcessor::isInstrumentPlugin(*desc))
+        int itemId = 100;
+        for (const auto& desc : processor.knownPlugins) {
+            if (!TyrosArrangerProcessor::isInstrumentPlugin(*desc)) {
+                ++itemId;
                 continue;
+            }
             bool isSelected = (processor.tracks[trackIndex].hostedPluginName == desc->name &&
                                processor.tracks[trackIndex].pluginInstance != nullptr);
             juce::String label = desc->name + " [" + desc->pluginFormatName + "]";
-            menu.addItem(100 + i, label, true, isSelected);
+            menu.addItem(itemId, label, true, isSelected);
+            ++itemId;
         }
     }
 
@@ -399,20 +402,24 @@ void TyrosArrangerEditor::openPluginMenuForTrack(int trackIndex) {
                 processor.clearPluginForTrack(trackIndex);
                 pluginSelectButtons[trackIndex].setButtonText("INT");
             } else if (result >= 100) {
-                int idx = result - 100;
-                auto desc = processor.knownPlugins.getType(idx);
-                if (desc != nullptr) {
-                    if (processor.loadPluginForTrack(trackIndex, *desc)) {
-                        pluginSelectButtons[trackIndex].setButtonText(desc->name);
-                    } else {
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::WarningIcon,
-                            "Blad wczytania instrumentu",
-                            processor.lastPluginError.isNotEmpty()
-                                ? processor.lastPluginError
-                                : ("Nie udalo sie zaladowac instrumentu: " + desc->name)
-                        );
+                int targetId = result - 100;
+                int currentIdx = 0;
+                for (const auto& desc : processor.knownPlugins) {
+                    if (currentIdx == targetId) {
+                        if (processor.loadPluginForTrack(trackIndex, *desc)) {
+                            pluginSelectButtons[trackIndex].setButtonText(desc->name);
+                        } else {
+                            juce::AlertWindow::showMessageBoxAsync(
+                                juce::MessageBoxIconType::WarningIcon,
+                                "Blad wczytania instrumentu",
+                                processor.lastPluginError.isNotEmpty()
+                                    ? processor.lastPluginError
+                                    : ("Nie udalo sie zaladowac instrumentu: " + desc->name)
+                            );
+                        }
+                        break;
                     }
+                    ++currentIdx;
                 }
             }
         });
@@ -551,7 +558,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VSTi: " + juce::String(processor.knownPlugins.getNumTypes()) +
+               " | VSTi: " + juce::String(processor.knownPlugins.size()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
                disp.getX() + 12.0f, disp.getBottom() - 28.0f, 436.0f, 20.0f, juce::Justification::left);
 }

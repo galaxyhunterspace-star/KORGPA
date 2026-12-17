@@ -54,7 +54,7 @@ public:
 
             juce::MemoryBlock rawBuf;
             rawBuf.setSize(static_cast<size_t>(std::max<juce::int64>(0, searchLimit)));
-            const size_t bytesRead = stream.read(rawBuf.getData(), rawBuf.getSize());
+            const size_t bytesRead = stream.read(rawBuf.getData(), static_cast<int>(rawBuf.getSize()));
             const auto* bytes = static_cast<const uint8_t*>(rawBuf.getData());
 
             juce::int64 mthdOffset = -1;

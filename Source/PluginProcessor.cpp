@@ -33,14 +33,15 @@ bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& d
 }
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
-    juce::KnownPluginList instrumentsOnly;
-    const auto types = knownPlugins.getTypes();
-    for (const auto& desc : types) {
-        if (isInstrumentPlugin(desc)) {
-            instrumentsOnly.addType(desc);
+    std::vector<juce::PluginDescription> toRemove;
+    for (const auto& desc : knownPlugins) {
+        if (!isInstrumentPlugin(desc)) {
+            toRemove.push_back(desc);
         }
     }
-    knownPlugins = instrumentsOnly;
+    for (const auto& desc : toRemove) {
+        knownPlugins.removeType(desc);
+    }
 }
 
 juce::File TyrosArrangerProcessor::getScanConfigFile() {
