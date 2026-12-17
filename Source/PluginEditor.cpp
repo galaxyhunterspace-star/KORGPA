@@ -816,61 +816,82 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
     const float oy = (getHeight() - 700.0f * scale) * 0.5f;
     g.addTransform(juce::AffineTransform(scale, 0.0f, ox, 0.0f, scale, oy));
-    juce::ColourGradient chassisGrad(juce::Colour(0xff454e59), 0.0f, 0.0f,
-                                   juce::Colour(0xff171d25), 0.0f, 700.0f, false);
-    g.setGradientFill(chassisGrad);
-    g.fillAll();
 
-    auto body = juce::Rectangle<float>(18.0f, 12.0f, 1564.0f, 676.0f);
-    g.setColour(juce::Colours::black.withAlpha(0.7f));
-    g.fillRoundedRectangle(body.translated(0.0f, 5.0f), 12.0f);
-    juce::ColourGradient bodyGrad(juce::Colour(0xff252d37), body.getX(), body.getY(),
-                                  juce::Colour(0xff0d131a), body.getX(), body.getBottom(), false);
-    g.setGradientFill(bodyGrad);
-    g.fillRoundedRectangle(body, 12.0f);
-    g.setColour(juce::Colour(0xff758392));
-    g.drawRoundedRectangle(body, 12.0f, 1.6f);
-    g.setColour(juce::Colour(0xff080c11));
-    g.drawRoundedRectangle(body.reduced(5.0f), 9.0f, 1.0f);
+    // Instrument chassis: deep graphite body, brushed-metal lip and recessed control bays.
+    g.fillAll(juce::Colour(0xff080a0d));
+    auto body = juce::Rectangle<float>(14.0f, 10.0f, 1572.0f, 680.0f);
+    juce::ColourGradient shell(juce::Colour(0xff555a60), 0.0f, 0.0f,
+                               juce::Colour(0xff171a1e), 0.0f, 700.0f, false);
+    g.setGradientFill(shell); g.fillRoundedRectangle(body, 16.0f);
+    g.setColour(juce::Colour(0xff858b91)); g.drawRoundedRectangle(body, 16.0f, 2.0f);
+    g.setColour(juce::Colour(0xff090b0e)); g.drawRoundedRectangle(body.reduced(5.0f), 12.0f, 1.0f);
 
-    // Hardware-style inset panels and brushed-metal separators.
-    auto panel = [&g](juce::Rectangle<float> r, juce::String caption) {
-        g.setColour(juce::Colour(0xff070b10));
-        g.fillRoundedRectangle(r.translated(0.0f, 2.0f), 7.0f);
-        juce::ColourGradient pg(juce::Colour(0xff222b36), r.getX(), r.getY(),
-                                juce::Colour(0xff111820), r.getX(), r.getBottom(), false);
-        g.setGradientFill(pg);
-        g.fillRoundedRectangle(r, 7.0f);
-        g.setColour(juce::Colour(0xff465463));
-        g.drawRoundedRectangle(r, 7.0f, 1.0f);
-        g.setColour(juce::Colour(0xff9db0c2));
-        g.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
-        g.drawText(caption, r.toNearestInt().reduced(10, 4).removeFromTop(15), juce::Justification::left);
+    auto bay = [&g](juce::Rectangle<float> r, const juce::String& title) {
+        g.setColour(juce::Colour(0xff050608)); g.fillRoundedRectangle(r.translated(0, 3), 9.0f);
+        juce::ColourGradient grad(juce::Colour(0xff30353b), r.getX(), r.getY(),
+                                  juce::Colour(0xff111418), r.getX(), r.getBottom(), false);
+        g.setGradientFill(grad); g.fillRoundedRectangle(r, 8.0f);
+        g.setColour(juce::Colour(0xff606970)); g.drawRoundedRectangle(r, 8.0f, 1.0f);
+        g.setColour(juce::Colour(0xffaeb9c3)); g.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+        g.drawText(title, r.toNearestInt().reduced(8, 3).removeFromTop(13), juce::Justification::centredLeft);
     };
-    panel({28.0f, 48.0f, 430.0f, 112.0f}, "STYLE / PERFORMANCE CONTROL");
-    panel({478.0f, 42.0f, 610.0f, 118.0f}, "MAIN DISPLAY");
-    panel({1370.0f, 48.0f, 202.0f, 112.0f}, "TEMPO / TRANSPORT");
-    panel({28.0f, 208.0f, 1544.0f, 306.0f}, "STYLE PARTS  /  CHANNEL MIXER");
-    panel({22.0f, 530.0f, 1556.0f, 146.0f}, "FIVE-OCTAVE KEYBOARD  |  C2 – C7");
+    bay({28, 38, 270, 218}, "MASTER / PERFORMANCE");
+    bay({308, 38, 532, 218}, "STYLE PART MIXER  |  16 PARTS");
+    bay({850, 38, 438, 218}, "MAIN DISPLAY");
+    bay({1298, 38, 274, 218}, "VOICE / TEMPO / REGISTRATION");
+    bay({28, 270, 1544, 112}, "STYLE CONTROL  |  INTRO  •  MAIN  •  FILL  •  ENDING");
+    bay({24, 466, 1552, 204}, "61-KEY PERFORMANCE KEYBOARD  |  C2 – C7");
 
-    // Small recessed fasteners emphasize the instrument chassis.
-    for (auto pt : {juce::Point<float>(28, 26), juce::Point<float>(1572, 26),
-                    juce::Point<float>(28, 674), juce::Point<float>(1572, 674)}) {
-        g.setColour(juce::Colour(0xff090d12)); g.fillEllipse(pt.x - 4.0f, pt.y - 4.0f, 8.0f, 8.0f);
-        g.setColour(juce::Colour(0xff8995a2)); g.drawLine(pt.x - 2.0f, pt.y, pt.x + 2.0f, pt.y, 1.0f);
+    g.setColour(juce::Colour(0xffe6edf3));
+    g.setFont(juce::Font(juce::FontOptions(21.0f).withStyle("Bold")));
+    g.drawText("TYROS", 42, 18, 140, 25, juce::Justification::left);
+    g.setColour(juce::Colour(0xff65bfff));
+    g.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+    g.drawText("ARRANGER WORKSTATION", 124, 26, 160, 14, juce::Justification::left);
+
+    // Subtle engraved legends and hardware separators.
+    g.setColour(juce::Colour(0xff7c858e));
+    g.drawHorizontalLine(260, 42, 1558);
+    g.drawHorizontalLine(455, 35, 1565);
+    g.setColour(juce::Colour(0xff080a0c));
+    for (auto pt : {juce::Point<float>(34, 24), juce::Point<float>(1566, 24),
+                    juce::Point<float>(34, 678), juce::Point<float>(1566, 678)}) {
+        g.fillEllipse(pt.x-4, pt.y-4, 8, 8);
+        g.setColour(juce::Colour(0xff8a9299)); g.drawLine(pt.x-2, pt.y, pt.x+2, pt.y, 1.0f);
+        g.setColour(juce::Colour(0xff080a0c));
     }
 
-    g.setColour(juce::Colour(0xffeef5fb));
-    g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
-    g.drawText("TYROS ARRANGER", 36, 24, 280, 34, juce::Justification::left);
-    g.setColour(juce::Colour(0xff63caff));
-    g.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
-    g.drawText("ARRANGER STYLE ENGINE", 36, 56, 210, 16, juce::Justification::left);
+    // Screen glass and the live arranger status page.
+    auto disp = juce::Rectangle<float>(866, 59, 406, 184);
+    g.setColour(juce::Colour(0xff03070b)); g.fillRoundedRectangle(disp.expanded(5), 7);
+    juce::ColourGradient screen(juce::Colour(0xff173b59), disp.getX(), disp.getY(),
+                                juce::Colour(0xff07121e), disp.getX(), disp.getBottom(), false);
+    g.setGradientFill(screen); g.fillRoundedRectangle(disp, 5);
+    g.setColour(juce::Colour(0xff248cc7)); g.fillRect(disp.getX(), disp.getY(), disp.getWidth(), 24);
+    g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(12).withStyle("Bold")));
+    g.drawText("HOME   /   MAIN STYLE", 878, 61, 220, 20, juce::Justification::left);
+    g.drawText("♪ " + juce::String((int)processor.tempoBPM.load()) + " BPM", 1150, 61, 108, 20, juce::Justification::right);
+    g.setColour(juce::Colour(0xff91d8ff)); g.setFont(juce::Font(juce::FontOptions(10).withStyle("Bold")));
+    g.drawText("STYLE", 880, 94, 58, 15, juce::Justification::left);
+    g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(16).withStyle("Bold")));
+    g.drawText(processor.loadedStyleName.isEmpty() ? "No style loaded" : processor.loadedStyleName,
+               880, 109, 372, 25, juce::Justification::left, true);
+    g.setColour(juce::Colour(0xff65f0b0)); g.setFont(juce::Font(juce::FontOptions(23).withStyle("Bold")));
+    g.drawText(processor.currentChord.name, 880, 151, 190, 32, juce::Justification::left);
+    g.setColour(juce::Colour(0xffb8c8d6)); g.setFont(juce::Font(juce::FontOptions(11)));
+    g.drawText("SECTION  " + getSectionName(processor.currentSection), 880, 190, 250, 18, juce::Justification::left);
+    g.drawText(processor.isPlaying.load() ? "PLAYING" : "STOPPED", 1130, 190, 120, 18, juce::Justification::right);
 
-    g.setColour(juce::Colour(0xff61caff));
-    g.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
-    g.setColour(juce::Colour(0xff61caff));
-    g.drawText("C2                                      C3                                      C4                                      C5                                      C6                                      C7", 36, 548, 1500, 18, juce::Justification::centred);
+    // Engraved track bank headings and two rows of eight channel strips.
+    g.setColour(juce::Colour(0xff87939e)); g.setFont(juce::Font(juce::FontOptions(8).withStyle("Bold")));
+    g.drawText("PART", 320, 244, 60, 10, juce::Justification::left);
+    g.drawText("LEVEL / SIGNAL", 690, 244, 130, 10, juce::Justification::right);
+
+    // The style-control bay is split into functional left and right clusters.
+    g.setColour(juce::Colour(0xffb7c4ce)); g.setFont(juce::Font(juce::FontOptions(9).withStyle("Bold")));
+    g.drawText("STYLE FILE / ENGINE", 42, 292, 190, 15, juce::Justification::left);
+    g.drawText("ARRANGER SECTIONS", 420, 292, 230, 15, juce::Justification::left);
+    g.drawText("MIDI / RECORD", 1280, 292, 180, 15, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
@@ -884,10 +905,12 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
         const float amplitude = juce::jmax(0.0f, processor.tracks[i].outputLevel.load());
         const float db = amplitude > 0.000001f ? 20.0f * std::log10(amplitude) : -72.0f;
         const float level = juce::jlimit(0.0f, 1.0f, (db + 54.0f) / 54.0f);
-        const float x = 32.0f + static_cast<float>(i) * 96.0f + 69.0f;
-        const float y = 288.0f;
-        const float w = 9.0f;
-        const float h = 122.0f;
+        const int col = i % 8;
+        const int row = i / 8;
+        const float x = 316.0f + static_cast<float>(col) * 65.0f + 54.0f;
+        const float y = 83.0f + static_cast<float>(row) * 104.0f;
+        const float w = 6.0f;
+        const float h = 43.0f;
         g.setColour(juce::Colour(0xff080a0c));
         g.fillRoundedRectangle(x, y, w, h, 3.0f);
         // Segmented LED ladder: green, amber and red zones like a hardware mixer.
@@ -913,97 +936,53 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
         g.drawHorizontalLine(juce::roundToInt(peakY), x - 2.0f, x + w + 2.0f);
     }
 
-    auto disp = juce::Rectangle<float>(500.0f, 52.0f, 566.0f, 96.0f);
-    const auto dispInt = disp.toNearestInt();
-    g.setColour(juce::Colour(0xff05080c));
-    g.fillRoundedRectangle(disp.expanded(4.0f), 6.0f);
-    juce::ColourGradient screenGrad(juce::Colour(0xff172c3c), disp.getX(), disp.getY(),
-                                    juce::Colour(0xff09131d), disp.getX(), disp.getBottom(), false);
-    g.setGradientFill(screenGrad);
-    g.fillRoundedRectangle(disp, 4.0f);
-    g.setColour(juce::Colour(0xff238cc3));
-    g.fillRect(disp.getX(), disp.getY(), disp.getWidth(), 20.0f);
-    g.setColour(juce::Colours::black);
-    g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
-    g.drawText("TYROS STYLE  |  " + juce::String(processor.isPlaying.load() ? "PLAY" : "STOP"),
-               dispInt.getX() + 10, dispInt.getY(), 240, 24, juce::Justification::left);
-    g.drawText("BPM: " + juce::String(static_cast<int>(processor.tempoBPM.load())),
-               dispInt.getRight() - 110, dispInt.getY(), 100, 20, juce::Justification::right);
 
-    g.setColour(juce::Colour(0xff6bcfff));
-    g.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
-    g.drawText("STYLE:", dispInt.getX() + 12, dispInt.getY() + 25, 70, 16, juce::Justification::left);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(juce::FontOptions(15.0f).withStyle("Bold")));
-    g.drawText(processor.loadedStyleName, dispInt.getX() + 75, dispInt.getY() + 23, 470, 20, juce::Justification::left);
-
-    g.setColour(juce::Colour(0xff38b6ff));
-    g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
-    g.drawText("SECTION: " + getSectionName(processor.currentSection),
-               dispInt.getX() + 12, dispInt.getY() + 39, 250, 16, juce::Justification::left);
-
-    g.setColour(juce::Colour(0xff65f0b0));
-    g.setFont(juce::Font(juce::FontOptions(26.0f).withStyle("Bold")));
-    g.drawText("CHORD: " + processor.currentChord.name,
-               dispInt.getX() + 280, dispInt.getY() + 36, 270, 30, juce::Justification::left);
-
-    g.setColour(juce::Colours::lightgrey);
-    g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VST3i: " + juce::String(processor.knownPlugins.getNumTypes()) +
-               " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
-               dispInt.getX() + 12, dispInt.getBottom() - 17, 530, 14, juce::Justification::left);
 }
 
 void TyrosArrangerEditor::resized() {
-    // Compact, extra-wide keyboard layout: upper controls are arranged in one shallow horizontal band.
     const float scale = juce::jmin(getWidth() / 1600.0f, getHeight() / 700.0f);
     const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
     const float oy = (getHeight() - 700.0f * scale) * 0.5f;
-    auto bounds = [scale, ox, oy](int x, int y, int w, int h) {
-        return juce::Rectangle<int>(juce::roundToInt(ox + x * scale),
-                                    juce::roundToInt(oy + y * scale),
-                                    juce::roundToInt(w * scale),
-                                    juce::roundToInt(h * scale));
+    auto b = [scale, ox, oy](int x, int y, int w, int h) {
+        return juce::Rectangle<int>(juce::roundToInt(ox+x*scale), juce::roundToInt(oy+y*scale),
+                                    juce::roundToInt(w*scale), juce::roundToInt(h*scale));
     };
 
-    // Left: style loading, split and performance/MIDI controls in compact rows.
-    splitLabel.setBounds(bounds(40, 66, 70, 14));
-    splitSlider.setBounds(bounds(34, 78, 82, 68));
-    loadStyBtn.setBounds(bounds(130, 66, 142, 23));
-    scanPluginsBtn.setBounds(bounds(280, 66, 82, 23));
-    vstOptionsBtn.setBounds(bounds(370, 66, 80, 23));
-    autoFillBtn.setBounds(bounds(130, 94, 92, 21));
-    dawSyncBtn.setBounds(bounds(226, 94, 82, 21));
-    liveTrackLabel.setBounds(bounds(130, 119, 112, 13));
-    liveTrackSelector.setBounds(bounds(244, 116, 92, 22));
-    recordArmBtn.setBounds(bounds(342, 116, 108, 22));
-    exportMidiBtn.setBounds(bounds(130, 140, 126, 18));
+    // Left performance controls: a compact keyboard-instrument control cluster.
+    splitLabel.setBounds(b(42, 66, 70, 14));
+    splitSlider.setBounds(b(38, 82, 82, 72));
+    loadStyBtn.setBounds(b(132, 66, 148, 25));
+    scanPluginsBtn.setBounds(b(132, 98, 88, 23));
+    vstOptionsBtn.setBounds(b(224, 98, 68, 23));
+    autoFillBtn.setBounds(b(132, 128, 88, 22));
+    dawSyncBtn.setBounds(b(224, 128, 68, 22));
+    liveTrackLabel.setBounds(b(42, 178, 100, 14));
+    liveTrackSelector.setBounds(b(42, 194, 94, 24));
+    recordArmBtn.setBounds(b(142, 194, 92, 24));
+    exportMidiBtn.setBounds(b(238, 194, 54, 24));
 
-    // Center: main display occupies the broad central space, without increasing panel height.
-    // Display itself is painted at x=500..1066 and y=62..170.
-
-    // Right: tempo and transport share a single compact horizontal group.
-    tempoLabel.setBounds(bounds(1380, 66, 78, 14));
-    tempoSlider.setBounds(bounds(1374, 78, 86, 68));
-    startStopBtn.setBounds(bounds(1470, 72, 92, 62));
-
-    // Twelve style sections run in one broad, shallow row beneath the top control strip.
-    int sx = 36;
-    for (int i = 0; i < 12; ++i) {
-        sectionButtons[i].setBounds(bounds(sx, 166, 118, 34));
-        sx += 126;
+    // 16 physical-style channel strips in two banks of eight.
+    for (int i=0; i<16; ++i) {
+        const int col=i%8, row=i/8;
+        const int x=316+col*65, y=57+row*104;
+        trackNameLabels[i].setBounds(b(x, y, 60, 14));
+        soloButtons[i].setBounds(b(x, y+15, 28, 16));
+        muteButtons[i].setBounds(b(x+30, y+15, 30, 16));
+        volSliders[i].setBounds(b(x+5, y+33, 42, 48));
+        pluginSelectButtons[i].setBounds(b(x, y+82, 60, 17));
     }
 
-    // Mixer is shorter; all sixteen strips remain evenly distributed across the full width.
-    for (int i = 0; i < 16; ++i) {
-        const int tx = 32 + i * 96;
-        trackNameLabels[i].setBounds(bounds(tx, 236, 82, 16));
-        soloButtons[i].setBounds(bounds(tx, 254, 39, 18));
-        muteButtons[i].setBounds(bounds(tx + 42, 254, 40, 18));
-        volSliders[i].setBounds(bounds(tx + 12, 278, 42, 132));
-        pluginSelectButtons[i].setBounds(bounds(tx, 418, 82, 24));
+    // Right-side encoder, tempo and registration controls.
+    tempoLabel.setBounds(b(1312, 66, 76, 14));
+    tempoSlider.setBounds(b(1308, 82, 82, 82));
+    startStopBtn.setBounds(b(1398, 88, 78, 42));
+    // These controls remain visible and functional as the right-side instrument utility bank.
+    liveTrackSelector.setTooltip("Select MIDI input track");
+
+    // Twelve arranger section buttons in two compact rows, like illuminated hardware keys.
+    for (int i=0; i<12; ++i) {
+        const int row=i/6, col=i%6;
+        sectionButtons[i].setBounds(b(420+col*126, 310+row*34, 116, 28));
     }
-    pianoKeyboard.setBounds(bounds(24, 556, 1552, 108));
+    pianoKeyboard.setBounds(b(34, 492, 1532, 158));
 }
