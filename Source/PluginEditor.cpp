@@ -281,7 +281,7 @@ void HostedPluginEditorWindow::closeButtonPressed()
 
 PanelResizeGrip::PanelResizeGrip(std::function<void(float, float)> dragCallback)
     : callback(std::move(dragCallback)) {
-    setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+    setMouseCursor(juce::MouseCursor::BottomRightCornerResizeCursor);
 }
 
 void PanelResizeGrip::paint(juce::Graphics& g) {
@@ -301,6 +301,26 @@ void PanelResizeGrip::mouseDrag(const juce::MouseEvent& e) {
     const auto delta = e.position - lastPosition;
     lastPosition = e.position;
     if (callback) callback(delta.x, delta.y);
+}
+
+PanelMoveGrip::PanelMoveGrip(std::function<void(float, float)> dragCallback)
+    : callback(std::move(dragCallback)) {
+    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+}
+void PanelMoveGrip::paint(juce::Graphics& g) {
+    auto r = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xff263746).withAlpha(0.94f));
+    g.fillRoundedRectangle(r, 4.0f);
+    g.setColour(juce::Colour(0xff9eabb6));
+    g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 1.0f);
+    g.setColour(juce::Colour(0xffdce7ef));
+    for (int row=0; row<2; ++row) for (int col=0; col<3; ++col)
+        g.fillEllipse(5.0f + col*5.0f, 4.0f + row*5.0f, 2.0f, 2.0f);
+}
+void PanelMoveGrip::mouseDown(const juce::MouseEvent& e) { lastPosition=e.position; }
+void PanelMoveGrip::mouseDrag(const juce::MouseEvent& e) {
+    auto d=e.position-lastPosition; lastPosition=e.position;
+    if(callback) callback(d.x,d.y);
 }
 
 FiveOctaveKeyboard::FiveOctaveKeyboard(std::function<void(int, bool)> noteCallback)
@@ -401,13 +421,26 @@ void FiveOctaveKeyboard::mouseExit(const juce::MouseEvent&) { updateHeldNote(-1)
 
 TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     : AudioProcessorEditor(&p), processor(p),
-      pianoKeyboard([this](int note, bool isDown) { processor.handleVirtualKeyNote(note, isDown); }),
-      leftPanelGrip([this](float dx, float dy) { panelZoom[0] = juce::jlimit(0.80f, 1.06f, panelZoom[0] + (dx + dy) * 0.0025f); resized(); repaint(); }),
-      mixerPanelGrip([this](float dx, float dy) { panelZoom[1] = juce::jlimit(0.80f, 1.05f, panelZoom[1] + (dx + dy) * 0.0025f); resized(); repaint(); }),
-      displayPanelGrip([this](float dx, float dy) { panelZoom[2] = juce::jlimit(0.80f, 1.08f, panelZoom[2] + (dx + dy) * 0.0025f); resized(); repaint(); }),
-      sectionPanelGrip([this](float dx, float dy) { panelZoom[3] = juce::jlimit(0.80f, 1.18f, panelZoom[3] + (dx + dy) * 0.0025f); resized(); repaint(); }),
-      keyboardPanelGrip([this](float dx, float dy) { panelZoom[4] = juce::jlimit(0.80f, 1.18f, panelZoom[4] + (dx + dy) * 0.0025f); resized(); repaint(); })
+      pianoKeyboard([this](int note, bool isDown) { processor.handleVirtualKeyNote(note, isDown); })
 {
+    for (int i=0; i<6; ++i) {
+        panelMoveGrips[static_cast<size_t>(i)] = std::make_unique<PanelMoveGrip>([this, i](float dx, float dy) {
+            auto& r = panelBounds[static_cast<size_t>(i)];
+            r.translate(dx, dy);
+            r.setPosition(juce::jlimit(0.0f, 1600.0f-r.getWidth(), r.getX()),
+                          juce::jlimit(0.0f, 700.0f-r.getHeight(), r.getY()));
+            resized(); repaint();
+        });
+        panelResizeGrips[static_cast<size_t>(i)] = std::make_unique<PanelResizeGrip>([this, i](float dx, float dy) {
+            auto& r = panelBounds[static_cast<size_t>(i)];
+            r.setSize(juce::jlimit(150.0f, 1560.0f-r.getX(), r.getWidth()+dx),
+                      juce::jlimit(80.0f, 680.0f-r.getY(), r.getHeight()+dy));
+            resized(); repaint();
+        });
+        addAndMakeVisible(*panelMoveGrips[static_cast<size_t>(i)]);
+        addAndMakeVisible(*panelResizeGrips[static_cast<size_t>(i)]);
+    }
+
     setResizable(true, true);
     setResizeLimits(1120, 490, 2600, 1138);
     getConstrainer()->setFixedAspectRatio(1600.0 / 700.0);
@@ -540,11 +573,6 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(exportMidiBtn);
     addAndMakeVisible(pianoKeyboard);
-    addAndMakeVisible(leftPanelGrip);
-    addAndMakeVisible(mixerPanelGrip);
-    addAndMakeVisible(displayPanelGrip);
-    addAndMakeVisible(sectionPanelGrip);
-    addAndMakeVisible(keyboardPanelGrip);
 
     static const char* secNames[12] = {
         "INTRO 1", "INTRO 2",
@@ -881,12 +909,12 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
         g.setColour(juce::Colour(0xffaeb9c3)); g.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
         g.drawText(title, r.toNearestInt().reduced(8, 3).removeFromTop(13), juce::Justification::centredLeft);
     };
-    bay({28, 38, 270, 218}, "MASTER / PERFORMANCE");
-    bay({308, 38, 532, 218}, "STYLE PART MIXER  |  16 PARTS");
-    bay({850, 38, 438, 218}, "MAIN DISPLAY");
-    bay({1298, 38, 274, 218}, "VOICE / TEMPO / REGISTRATION");
-    bay({28, 270, 1544, 112}, "STYLE CONTROL  |  INTRO  •  MAIN  •  FILL  •  ENDING");
-    bay({24, 466, 1552, 204}, "61-KEY PERFORMANCE KEYBOARD  |  C2 – C7");
+    bay(panelBounds[0], "MASTER / PERFORMANCE");
+    bay(panelBounds[1], "STYLE PART MIXER  |  16 PARTS");
+    bay(panelBounds[2], "MAIN DISPLAY");
+    bay(panelBounds[3], "VOICE / TEMPO / REGISTRATION");
+    bay(panelBounds[4], "STYLE CONTROL  |  INTRO  •  MAIN  •  FILL  •  ENDING");
+    bay(panelBounds[5], "61-KEY PERFORMANCE KEYBOARD  |  C2 – C7");
 
     g.setColour(juce::Colour(0xffe6edf3));
     g.setFont(juce::Font(juce::FontOptions(21.0f).withStyle("Bold")));
@@ -909,7 +937,10 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
 
     // Screen glass and live arranger status. Its scale is independently adjustable.
     g.saveState();
-    g.addTransform(juce::AffineTransform::scale(panelZoom[2], panelZoom[2], 850.0f, 38.0f));
+    { const auto base = juce::Rectangle<float>(850,38,438,218); const auto r = panelBounds[2];
+      g.addTransform(juce::AffineTransform::translation(-base.getX(),-base.getY())
+          .scaled(r.getWidth()/base.getWidth(), r.getHeight()/base.getHeight())
+          .translated(r.getX(),r.getY())); }
     auto disp = juce::Rectangle<float>(866, 59, 406, 184);
     g.setColour(juce::Colour(0xff03070b)); g.fillRoundedRectangle(disp.expanded(5), 7);
     juce::ColourGradient screen(juce::Colour(0xff173b59), disp.getX(), disp.getY(),
@@ -957,11 +988,11 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
         const float level = juce::jlimit(0.0f, 1.0f, (db + 54.0f) / 54.0f);
         const int col = i % 8;
         const int row = i / 8;
-        const float q = panelZoom[1];
-        const float x = 308.0f + (316.0f + static_cast<float>(col) * 65.0f + 54.0f - 308.0f) * q;
-        const float y = 38.0f + (83.0f + static_cast<float>(row) * 104.0f - 38.0f) * q;
-        const float w = 6.0f * q;
-        const float h = 43.0f * q;
+        const auto mr = panelBounds[1];
+        const float sx = mr.getWidth()/532.0f, sy = mr.getHeight()/218.0f;
+        const float x = mr.getX() + (316.0f + static_cast<float>(col)*65.0f + 54.0f - 308.0f)*sx;
+        const float y = mr.getY() + (83.0f + static_cast<float>(row)*104.0f - 38.0f)*sy;
+        const float w = 6.0f*sx, h = 43.0f*sy;
         g.setColour(juce::Colour(0xff080a0c));
         g.fillRoundedRectangle(x, y, w, h, 3.0f);
         // Segmented LED ladder: green, amber and red zones like a hardware mixer.
@@ -991,57 +1022,38 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
 }
 
 void TyrosArrangerEditor::resized() {
-    const float scale = juce::jmin(getWidth() / 1600.0f, getHeight() / 700.0f);
-    const float ox = (getWidth() - 1600.0f * scale) * 0.5f;
-    const float oy = (getHeight() - 700.0f * scale) * 0.5f;
-    auto b = [scale, ox, oy](int x, int y, int w, int h) {
-        return juce::Rectangle<int>(juce::roundToInt(ox+x*scale), juce::roundToInt(oy+y*scale),
-                                    juce::roundToInt(w*scale), juce::roundToInt(h*scale));
+    const float scale = juce::jmin(getWidth()/1600.0f, getHeight()/700.0f);
+    const float ox=(getWidth()-1600.0f*scale)*0.5f, oy=(getHeight()-700.0f*scale)*0.5f;
+    auto map=[&](int panel, juce::Rectangle<float> base) {
+        const auto r=panelBounds[static_cast<size_t>(panel)];
+        const float sx=r.getWidth()/base.getWidth(), sy=r.getHeight()/base.getHeight();
+        return [&,sx,sy,r](int x,int y,int w,int h) {
+            const float xx=r.getX()+(x-base.getX())*sx, yy=r.getY()+(y-base.getY())*sy;
+            return juce::Rectangle<int>(juce::roundToInt(ox+xx*scale),juce::roundToInt(oy+yy*scale),
+                juce::roundToInt(w*sx*scale),juce::roundToInt(h*sy*scale));
+        };
     };
-    auto z = [&](int x, int y, int w, int h, int panel, float anchorX, float anchorY) {
-        const float q = panelZoom[static_cast<size_t>(panel)];
-        const int xx = juce::roundToInt(anchorX + (x - anchorX) * q);
-        const int yy = juce::roundToInt(anchorY + (y - anchorY) * q);
-        return b(xx, yy, juce::roundToInt(w*q), juce::roundToInt(h*q));
-    };
-
-    splitLabel.setBounds(z(42, 66, 70, 14, 0, 28, 38));
-    splitSlider.setBounds(z(38, 82, 82, 72, 0, 28, 38));
-    loadStyBtn.setBounds(z(132, 66, 148, 25, 0, 28, 38));
-    scanPluginsBtn.setBounds(z(132, 98, 88, 23, 0, 28, 38));
-    vstOptionsBtn.setBounds(z(224, 98, 68, 23, 0, 28, 38));
-    autoFillBtn.setBounds(z(132, 128, 88, 22, 0, 28, 38));
-    dawSyncBtn.setBounds(z(224, 128, 68, 22, 0, 28, 38));
-    liveTrackLabel.setBounds(z(42, 178, 100, 14, 0, 28, 38));
-    liveTrackSelector.setBounds(z(42, 194, 94, 24, 0, 28, 38));
-    recordArmBtn.setBounds(z(142, 194, 92, 24, 0, 28, 38));
-    exportMidiBtn.setBounds(z(238, 194, 54, 24, 0, 28, 38));
-
-    for (int i=0; i<16; ++i) {
-        const int col=i%8, row=i/8;
-        const int x=316+col*65, y=57+row*104;
-        trackNameLabels[i].setBounds(z(x, y, 60, 14, 1, 308, 38));
-        soloButtons[i].setBounds(z(x, y+15, 28, 16, 1, 308, 38));
-        muteButtons[i].setBounds(z(x+30, y+15, 30, 16, 1, 308, 38));
-        volSliders[i].setBounds(z(x+5, y+33, 42, 48, 1, 308, 38));
-        pluginSelectButtons[i].setBounds(z(x, y+82, 60, 17, 1, 308, 38));
+    auto left=map(0,{28,38,270,218}), mixer=map(1,{308,38,532,218});
+    auto right=map(3,{1298,38,274,218}), sections=map(4,{28,270,1544,112}), keys=map(5,{24,466,1552,204});
+    auto display=map(2,{850,38,438,218}); juce::ignoreUnused(display);
+    splitLabel.setBounds(left(42,66,70,14)); splitSlider.setBounds(left(38,82,82,72));
+    loadStyBtn.setBounds(left(132,66,148,25)); scanPluginsBtn.setBounds(left(132,98,88,23));
+    vstOptionsBtn.setBounds(left(224,98,68,23)); autoFillBtn.setBounds(left(132,128,88,22));
+    dawSyncBtn.setBounds(left(224,128,68,22)); liveTrackLabel.setBounds(left(42,178,100,14));
+    liveTrackSelector.setBounds(left(42,194,94,24)); recordArmBtn.setBounds(left(142,194,92,24));
+    exportMidiBtn.setBounds(left(238,194,54,24));
+    for(int i=0;i<16;++i){ const int col=i%8,row=i/8,x=316+col*65,y=57+row*104;
+        trackNameLabels[i].setBounds(mixer(x,y,60,14)); soloButtons[i].setBounds(mixer(x,y+15,28,16));
+        muteButtons[i].setBounds(mixer(x+30,y+15,30,16)); volSliders[i].setBounds(mixer(x+5,y+33,42,48));
+        pluginSelectButtons[i].setBounds(mixer(x,y+82,60,17)); }
+    tempoLabel.setBounds(right(1312,66,76,14)); tempoSlider.setBounds(right(1308,82,82,82));
+    startStopBtn.setBounds(right(1398,88,78,42)); liveTrackSelector.setTooltip("Select MIDI input track");
+    for(int i=0;i<12;++i){int row=i/6,col=i%6; sectionButtons[i].setBounds(sections(420+col*126,310+row*34,116,28));}
+    pianoKeyboard.setBounds(keys(34,492,1532,158));
+    for(int i=0;i<6;++i){ auto r=panelBounds[static_cast<size_t>(i)];
+        auto px=[&](float x){return juce::roundToInt(ox+x*scale);}; auto py=[&](float y){return juce::roundToInt(oy+y*scale);};
+        panelMoveGrips[static_cast<size_t>(i)]->setBounds(px(r.getX()+5),py(r.getY()+3),juce::jmax(46,juce::roundToInt(58*scale)),juce::jmax(13,juce::roundToInt(16*scale)));
+        panelResizeGrips[static_cast<size_t>(i)]->setBounds(px(r.getRight()-18),py(r.getBottom()-18),juce::jmax(14,juce::roundToInt(18*scale)),juce::jmax(14,juce::roundToInt(18*scale)));
     }
-
-    tempoLabel.setBounds(b(1312, 66, 76, 14));
-    tempoSlider.setBounds(b(1308, 82, 82, 82));
-    startStopBtn.setBounds(b(1398, 88, 78, 42));
-    liveTrackSelector.setTooltip("Select MIDI input track");
-
-    for (int i=0; i<12; ++i) {
-        const int row=i/6, col=i%6;
-        sectionButtons[i].setBounds(z(420+col*126, 310+row*34, 116, 28, 3, 28, 270));
-    }
-    pianoKeyboard.setBounds(z(34, 492, 1532, 158, 4, 24, 466));
-
-    // Visible corner grips are the direct manipulation handles for each area.
-    leftPanelGrip.setBounds(b(278, 238, 18, 18));
-    mixerPanelGrip.setBounds(b(822, 238, 18, 18));
-    displayPanelGrip.setBounds(b(1270, 238, 18, 18));
-    sectionPanelGrip.setBounds(b(1552, 366, 18, 18));
-    keyboardPanelGrip.setBounds(b(1552, 646, 18, 18));
 }
+

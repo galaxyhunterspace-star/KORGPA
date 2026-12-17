@@ -96,6 +96,18 @@ private:
     juce::Point<float> lastPosition;
 };
 
+
+class PanelMoveGrip : public juce::Component {
+public:
+    explicit PanelMoveGrip(std::function<void(float, float)> dragCallback);
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+private:
+    std::function<void(float, float)> callback;
+    juce::Point<float> lastPosition;
+};
+
 // Five-octave on-screen MIDI keyboard (C2-C7).
 class FiveOctaveKeyboard : public juce::Component {
 public:
@@ -154,13 +166,13 @@ private:
     juce::TextButton exportMidiBtn{"EXPORT MIDI"};
     FiveOctaveKeyboard pianoKeyboard;
 
-    // Independent content zoom for the main functional areas.
-    std::array<float, 5> panelZoom{{1.0f, 1.0f, 1.0f, 1.0f, 1.0f}};
-    PanelResizeGrip leftPanelGrip;
-    PanelResizeGrip mixerPanelGrip;
-    PanelResizeGrip displayPanelGrip;
-    PanelResizeGrip sectionPanelGrip;
-    PanelResizeGrip keyboardPanelGrip;
+    // Independently movable/resizable panel frames in the 1600x700 design space.
+    std::array<juce::Rectangle<float>, 6> panelBounds{{
+        {28,38,270,218}, {308,38,532,218}, {850,38,438,218},
+        {1298,38,274,218}, {28,270,1544,112}, {24,466,1552,204}
+    }};
+    std::array<std::unique_ptr<PanelResizeGrip>, 6> panelResizeGrips;
+    std::array<std::unique_ptr<PanelMoveGrip>, 6> panelMoveGrips;
 
     std::array<juce::TextButton, 12> sectionButtons;
 
