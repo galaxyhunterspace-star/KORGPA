@@ -867,7 +867,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     juce::ColourGradient screen(juce::Colour(0xff173b59), disp.getX(), disp.getY(),
                                 juce::Colour(0xff07121e), disp.getX(), disp.getBottom(), false);
     g.setGradientFill(screen); g.fillRoundedRectangle(disp, 5);
-    g.setColour(juce::Colour(0xff248cc7)); g.fillRect(disp.getX(), disp.getY(), disp.getWidth(), 24);
+    g.setColour(juce::Colour(0xff248cc7)); g.fillRect(juce::Rectangle<float>(disp.getX(), disp.getY(), disp.getWidth(), 24.0f));
     g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(12).withStyle("Bold")));
     g.drawText("HOME   /   MAIN STYLE", 878, 61, 220, 20, juce::Justification::left);
     g.drawText("♪ " + juce::String((int)processor.tempoBPM.load()) + " BPM", 1150, 61, 108, 20, juce::Justification::right);
