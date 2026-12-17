@@ -12,6 +12,7 @@ TyrosArrangerProcessor::TyrosArrangerProcessor()
         tracks[i].muted.store(false);
         tracks[i].volume.store((i == 9) ? 0.9f : 0.75f);
         tracks[i].hostedPluginName = "INT";
+        tracks[i].recordArmed.store(false);
     }
 
     loadScanFoldersFromDisk();
@@ -327,9 +328,45 @@ void TyrosArrangerProcessor::clearPluginForTrack(int trackIndex) {
     }
 }
 
+
+bool TyrosArrangerProcessor::exportRecordedMidi(int trackIndex, const juce::File& destination) {
+    if (trackIndex < 0 || trackIndex >= 16 || !destination.getParentDirectory().isDirectory())
+        return false;
+
+    juce::MidiMessageSequence sequence;
+    {
+        const juce::ScopedLock sl(stateLock);
+        sequence = tracks[trackIndex].recordedMidi;
+    }
+    if (sequence.getNumEvents() == 0) return false;
+
+    constexpr int ticksPerQuarter = 960;
+    constexpr double tempoBpmForExport = 120.0;
+    for (int i = 0; i < sequence.getNumEvents(); ++i) {
+        auto* event = sequence.getEventPointer(i);
+        if (event != nullptr)
+            event->message.setTimeStamp(event->message.getTimeStamp() * tempoBpmForExport / 60.0 * ticksPerQuarter);
+    }
+    sequence.updateMatchedPairs();
+    juce::MidiFile midiFile;
+    midiFile.setTicksPerQuarterNote(ticksPerQuarter);
+    midiFile.addTrack(sequence);
+    juce::FileOutputStream stream(destination);
+    if (!stream.openedOk()) return false;
+    return midiFile.writeTo(stream);
+}
+
+void TyrosArrangerProcessor::clearRecordedMidi(int trackIndex) {
+    if (trackIndex < 0 || trackIndex >= 16) return;
+    const juce::ScopedLock sl(stateLock);
+    tracks[trackIndex].recordedMidi.clear();
+    tracks[trackIndex].recordedMidiOriginSeconds = -1.0;
+}
+
 void TyrosArrangerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     currentSampleRate = sampleRate;
     currentBlockSize = samplesPerBlock;
+    recordingTimeSeconds = 0.0;
 
     const juce::ScopedLock sl(stateLock);
     for (auto& tr : tracks) {
@@ -383,6 +420,8 @@ void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
     if (!heldLeftHandNotes.empty()) {
         auto detected = chordDetector.detect(heldLeftHandNotes);
         if (detected.valid) currentChord = detected;
+    } else {
+        currentChord = DetectedChord{};
     }
 }
 
@@ -441,6 +480,8 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
     const double bpm = juce::jlimit(40.0, 240.0, tempoBPM.load());
     const int split = splitPoint.load();
+    const int liveTrack = juce::jlimit(0, 15, liveInputTrack.load());
+    const double blockDurationSeconds = numSamples / juce::jmax(1.0, currentSampleRate);
 
     for (const auto metadata : midiMessages) {
         auto msg = metadata.getMessage();
@@ -458,10 +499,23 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         if (msg.isNoteOnOrOff() && msg.getNoteNumber() < split) {
             handleVirtualKeyNote(msg.getNoteNumber(), msg.isNoteOn());
         } else if (msg.isNoteOnOrOff()) {
-            outMidi.addEvent(msg, metadata.samplePosition);
+            auto& targetTrack = tracks[liveTrack];
+            if (targetTrack.recordArmed.load() && targetTrack.pluginInstance != nullptr) {
+                targetTrack.pendingMidi.addEvent(msg, metadata.samplePosition);
+                const double eventTime = recordingTimeSeconds + metadata.samplePosition / juce::jmax(1.0, currentSampleRate);
+                const juce::ScopedLock recordLock(stateLock);
+                if (targetTrack.recordedMidiOriginSeconds < 0.0)
+                    targetTrack.recordedMidiOriginSeconds = eventTime;
+                auto recordedMessage = msg;
+                recordedMessage.setTimeStamp(0.0);
+                targetTrack.recordedMidi.addEvent(recordedMessage, eventTime - targetTrack.recordedMidiOriginSeconds);
+            } else {
+                outMidi.addEvent(msg, metadata.samplePosition);
+            }
         }
     }
 
+    recordingTimeSeconds += blockDurationSeconds;
     const juce::ScopedLock sl(stateLock);
 
     if (isPlaying.load()) {

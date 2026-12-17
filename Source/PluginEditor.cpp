@@ -318,6 +318,39 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
         openVstOptionsDialog();
     };
 
+    liveTrackLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    liveTrackLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff8c24));
+    addAndMakeVisible(liveTrackLabel);
+    static const char* liveNames[16] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "RHY2", "DRUM", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"};
+    for (int i = 0; i < 16; ++i) liveTrackSelector.addItem(liveNames[i], i + 1);
+    liveTrackSelector.setSelectedId(processor.liveInputTrack.load() + 1, juce::dontSendNotification);
+    liveTrackSelector.onChange = [this]() {
+        const int idx = liveTrackSelector.getSelectedId() - 1;
+        if (idx >= 0 && idx < 16) processor.liveInputTrack.store(idx);
+        recordArmBtn.setToggleState(processor.tracks[juce::jmax(0, idx)].recordArmed.load(), juce::dontSendNotification);
+    };
+    addAndMakeVisible(liveTrackSelector);
+    recordArmBtn.onClick = [this]() {
+        const int idx = juce::jlimit(0, 15, processor.liveInputTrack.load());
+        processor.tracks[idx].recordArmed.store(recordArmBtn.getToggleState());
+    };
+    addAndMakeVisible(recordArmBtn);
+    exportMidiBtn.onClick = [this]() {
+        const int idx = juce::jlimit(0, 15, processor.liveInputTrack.load());
+        fileChooser = std::make_unique<juce::FileChooser>("Zapisz nagrane MIDI", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Tyros-Track-" + juce::String(idx + 1) + ".mid"), "*.mid");
+        fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+            [this, idx](const juce::FileChooser& fc) {
+                auto file = fc.getResult();
+                if (file != juce::File{}) {
+                    if (!file.hasFileExtension("mid")) file = file.withFileExtension("mid");
+                    const bool ok = processor.exportRecordedMidi(idx, file);
+                    juce::AlertWindow::showMessageBoxAsync(ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+                        "Eksport MIDI", ok ? "Zapisano plik MIDI." : "Brak nagranych nut albo nie udalo sie zapisac pliku.");
+                }
+            });
+    };
+    addAndMakeVisible(exportMidiBtn);
+
     static const char* secNames[12] = {
         "INTRO 1", "INTRO 2",
         "VAR 1", "VAR 2", "VAR 3", "VAR 4",
@@ -556,6 +589,9 @@ bool TyrosArrangerEditor::keyStateChanged(bool, juce::Component*) {
 }
 
 void TyrosArrangerEditor::timerCallback() {
+    const int liveTrack = juce::jlimit(0, 15, processor.liveInputTrack.load());
+    recordArmBtn.setToggleState(processor.tracks[liveTrack].recordArmed.load(), juce::dontSendNotification);
+    recordArmBtn.setButtonText(processor.tracks[liveTrack].recordArmed.load() ? "RECORDING" : "REC ARM");
     for (int i = 0; i < 12; ++i) {
         bool isCurrent = (static_cast<int>(processor.currentSection) == i);
         sectionButtons[i].getProperties().set("activeSection", isCurrent);
@@ -642,6 +678,10 @@ void TyrosArrangerEditor::resized() {
     vstOptionsBtn.setBounds(205, 115, 63, 26);
     autoFillBtn.setBounds(118, 146, 72, 24);
     dawSyncBtn.setBounds(196, 146, 72, 24);
+    liveTrackLabel.setBounds(36, 194, 100, 18);
+    liveTrackSelector.setBounds(36, 213, 112, 26);
+    recordArmBtn.setBounds(154, 213, 92, 26);
+    exportMidiBtn.setBounds(36, 243, 112, 26);
 
     tempoLabel.setBounds(775, 72, 100, 16);
     tempoSlider.setBounds(775, 90, 100, 92);

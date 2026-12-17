@@ -14,6 +14,9 @@ struct HostedTrackSlot {
     juce::String hostedPluginName{"INT"};
     std::unique_ptr<juce::AudioPluginInstance> pluginInstance;
     juce::MidiBuffer pendingMidi;
+    std::atomic<bool> recordArmed{false};
+    juce::MidiMessageSequence recordedMidi;
+    double recordedMidiOriginSeconds = -1.0;
 };
 
 class TyrosArrangerProcessor : public juce::AudioProcessor {
@@ -62,11 +65,14 @@ public:
     bool loadPluginForTrack(int trackIndex, const juce::PluginDescription& desc);
     void clearPluginForTrack(int trackIndex);
     void clearAllHostedPlugins();
+    bool exportRecordedMidi(int trackIndex, const juce::File& destination);
+    void clearRecordedMidi(int trackIndex);
 
     std::array<HostedTrackSlot, 16> tracks;
     std::atomic<bool> isPlaying{false};
     std::atomic<double> tempoBPM{120.0};
     std::atomic<int> splitPoint{60};
+    std::atomic<int> liveInputTrack{0};
     std::atomic<bool> autoFillIn{true};
     std::atomic<bool> dawSync{false};
 
@@ -90,6 +96,7 @@ private:
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;
     double currentBeat = 0.0;
+    double recordingTimeSeconds = 0.0;
     int clockTickCounter = 0;
 
     std::set<int> heldLeftHandNotes;

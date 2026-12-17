@@ -116,6 +116,10 @@ private:
     juce::TextButton loadStyBtn{"LOAD .STY"};
     juce::TextButton scanPluginsBtn{"SCAN VSTi"};
     juce::TextButton vstOptionsBtn{"VST OPTIONS"};
+    juce::ComboBox liveTrackSelector;
+    juce::Label liveTrackLabel{"liveTrackLabel", "LIVE MIDI TRACK"};
+    juce::ToggleButton recordArmBtn{"REC ARM"};
+    juce::TextButton exportMidiBtn{"EXPORT MIDI"};
 
     std::array<juce::TextButton, 12> sectionButtons;
 
