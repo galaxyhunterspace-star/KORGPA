@@ -48,3 +48,11 @@ VST3 instrument creation and `prepareToPlay()` are performed on a dedicated back
 Interfejs otrzymał ciemną, metaliczną obudowę w stylu profesjonalnego keyboardu, podświetlany ekran, wydzielone sekcje panelu sterowania oraz bardziej przestrzenne suwaki z metalicznymi nakładkami. Mierniki poziomu są pionowe i umieszczone obok suwaków; mają segmentowe diody LED w kolorach zielonym, żółtym i czerwonym oraz znacznik Peak Hold. Przyciski SOLO i MUTE mają odrębne podświetlenie stanów aktywnych.
 
 To jest aktualizacja kodu źródłowego projektu. Kompilacja VST3/Standalone wymaga środowiska JUCE oraz kompilatora dla docelowego systemu.
+
+
+## Meter and style voice setup update
+- Channel meters convert measured linear peak amplitude to a -54 dBFS to 0 dBFS display range. The LED ladder fills from the bottom upward: green at low levels, amber at higher levels, red near full scale.
+- Yamaha-style channel labels follow the common SFF part order: RHY1, RHY2, BASS, CHD1, CHD2, PAD, PHR1, PHR2.
+- Program Change and bank-select controller events from the embedded MIDI stream are forwarded to hosted instruments and the plug-in MIDI output. Mixer labels show the detected Program Change number for each channel when present.
+- Yamaha-specific CASM voice metadata is not decoded yet. A displayed Program Change is the MIDI program number from the embedded SMF stream, not a guaranteed Yamaha MegaVoice/Super Articulation preset name.
+- VST2 scanning/hosting remains disabled in this package. Enabling it requires a compatible VST2 SDK setup for JUCE and a build configured for VST2 hosting; merely adding a DLL folder cannot activate it.

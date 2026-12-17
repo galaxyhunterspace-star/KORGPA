@@ -442,6 +442,17 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
                 if (file.existsAsFile()) {
                     if (processor.styParser.loadFromFile(file)) {
                         processor.loadedStyleName = file.getFileName();
+                        static const char* roles[16] = {
+                            "CH 1", "CH 2", "CH 3", "CH 4", "CH 5", "CH 6", "CH 7", "CH 8",
+                            "RHY1", "RHY2", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
+                        };
+                        for (int ch = 0; ch < 16; ++ch) {
+                            const int program = processor.styParser.programByChannel[static_cast<size_t>(ch)];
+                            juce::String label = roles[ch];
+                            if (program >= 0)
+                                label += " PC " + juce::String(program + 1);
+                            trackNameLabels[static_cast<size_t>(ch)].setText(label, juce::dontSendNotification);
+                        }
                     } else {
                         processor.loadedStyleName = "Blad odczytu stylu";
                         juce::AlertWindow::showMessageBoxAsync(
@@ -468,7 +479,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     liveTrackLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
     liveTrackLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff8c24));
     addAndMakeVisible(liveTrackLabel);
-    static const char* liveNames[16] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "RHY2", "DRUM", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"};
+    static const char* liveNames[16] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "RHY1", "RHY2", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"};
     for (int i = 0; i < 16; ++i) liveTrackSelector.addItem(liveNames[i], i + 1);
     liveTrackSelector.setSelectedId(processor.liveInputTrack.load() + 1, juce::dontSendNotification);
     liveTrackSelector.onChange = [this]() {
@@ -515,7 +526,7 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
 
     static const char* trackNames[16] = {
         "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8",
-        "RHY2", "DRUM", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
+        "RHY1", "RHY2", "BASS", "CHD1", "CHD2", "PAD", "PHR1", "PHR2"
     };
 
     for (int i = 0; i < 16; ++i) {
@@ -772,7 +783,10 @@ bool TyrosArrangerEditor::keyStateChanged(bool, juce::Component*) {
 
 void TyrosArrangerEditor::timerCallback() {
     for (int i = 0; i < 16; ++i) {
-        const float level = juce::jlimit(0.0f, 1.0f, processor.tracks[i].outputLevel.load());
+        const float amplitude = juce::jmax(0.0f, processor.tracks[i].outputLevel.load());
+        const float db = amplitude > 0.000001f ? 20.0f * std::log10(amplitude) : -72.0f;
+        // A hardware-style dB scale: silence at the bottom, 0 dBFS at the top.
+        const float level = juce::jlimit(0.0f, 1.0f, (db + 54.0f) / 54.0f);
         meterPeakHold[static_cast<size_t>(i)] = juce::jmax(level, meterPeakHold[static_cast<size_t>(i)] - 0.012f);
     }
     const int liveTrack = juce::jlimit(0, 15, processor.liveInputTrack.load());
@@ -858,7 +872,9 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
 
     // Per-track post-fader activity meters. The processor publishes smoothed peak levels.
     for (int i = 0; i < 16; ++i) {
-        const float level = juce::jlimit(0.0f, 1.0f, processor.tracks[i].outputLevel.load());
+        const float amplitude = juce::jmax(0.0f, processor.tracks[i].outputLevel.load());
+        const float db = amplitude > 0.000001f ? 20.0f * std::log10(amplitude) : -72.0f;
+        const float level = juce::jlimit(0.0f, 1.0f, (db + 54.0f) / 54.0f);
         const float x = 32.0f + static_cast<float>(i) * 96.0f + 69.0f;
         const float y = 466.0f;
         const float w = 8.0f;

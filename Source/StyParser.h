@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <map>
+#include <array>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -28,10 +29,23 @@ struct StyleSection {
 class StyParser {
 public:
     std::map<SectionType, StyleSection> sections;
+    // Initial MIDI voice setup found in the SMF portion of a style.
+    std::array<int, 16> programByChannel{};
+    std::array<int, 16> bankMsbByChannel{};
+    std::array<int, 16> bankLsbByChannel{};
     juce::String lastDiagnostic = "OK";
+
+    StyParser() {
+        programByChannel.fill(-1);
+        bankMsbByChannel.fill(0);
+        bankLsbByChannel.fill(0);
+    }
 
     bool loadFromFile(const juce::File& file) {
         sections.clear();
+        programByChannel.fill(-1);
+        bankMsbByChannel.fill(0);
+        bankLsbByChannel.fill(0);
         lastDiagnostic = "OK";
 
         if (!file.existsAsFile()) {
@@ -112,6 +126,26 @@ public:
         }
 
         juce::String headerNote = " [Yamaha SFF: czesc CASM pominieta podczas odczytu MIDI]";
+
+        // Read voice setup from the embedded Standard MIDI stream. These are
+        // useful defaults; Yamaha-specific CASM voice metadata is not decoded yet.
+        for (int t = 0; t < midiFile.getNumTracks(); ++t) {
+            const auto* track = midiFile.getTrack(t);
+            if (track == nullptr) continue;
+            for (int i = 0; i < track->getNumEvents(); ++i) {
+                const auto* holder = track->getEventPointer(i);
+                if (holder == nullptr) continue;
+                const auto& msg = holder->message;
+                const int ch = msg.getChannel();
+                if (ch < 1 || ch > 16) continue;
+                const auto ci = static_cast<size_t>(ch - 1);
+                if (msg.isProgramChange()) programByChannel[ci] = msg.getProgramChangeNumber();
+                else if (msg.isController() && msg.getControllerNumber() == 0)
+                    bankMsbByChannel[ci] = msg.getControllerValue();
+                else if (msg.isController() && msg.getControllerNumber() == 32)
+                    bankLsbByChannel[ci] = msg.getControllerValue();
+            }
+        }
 
         double tpq = static_cast<double>(midiFile.getTimeFormat());
         if (tpq <= 0.0) tpq = 480.0;

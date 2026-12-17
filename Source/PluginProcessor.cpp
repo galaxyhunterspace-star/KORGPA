@@ -230,8 +230,8 @@ void TyrosArrangerProcessor::clearAllHostedPlugins() {
 
 juce::String TyrosArrangerProcessor::getTyrosTrackLabel(int trackIndex) {
     switch (trackIndex) {
-        case 8:  return "RHY2";
-        case 9:  return "DRUM";
+        case 8:  return "RHY1";
+        case 9:  return "RHY2";
         case 10: return "BASS";
         case 11: return "CHD1";
         case 12: return "CHD2";
@@ -749,12 +749,16 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 static_cast<int>(((ev.beatOffset - prevMod) / std::max(1e-6, beatsPerBlock)) * numSamples));
 
                             const juce::ScopedLock pluginGuard(pluginInstanceLock);
+                            // Forward every relevant style event, not only notes. Program
+                            // Change and bank-select controllers carry the style's voice setup.
                             if (tr.pluginInstance != nullptr) {
                                 if (ev.message.isNoteOn()) {
                                     float vel = juce::jlimit(0.01f, 1.0f, ev.message.getFloatVelocity() * tr.volume.load());
                                     tr.pendingMidi.addEvent(juce::MidiMessage::noteOn(ch, outNote, vel), samplePos);
                                 } else if (ev.message.isNoteOff()) {
                                     tr.pendingMidi.addEvent(juce::MidiMessage::noteOff(ch, outNote), samplePos);
+                                } else if (ev.message.isProgramChange() || ev.message.isController()) {
+                                    tr.pendingMidi.addEvent(ev.message, samplePos);
                                 }
                             } else {
                                 if (ev.message.isNoteOn())
@@ -762,6 +766,8 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                 else if (ev.message.isNoteOff())
                                     triggerInternalVoice(idx, ch, outNote, 0.0f, false);
                             }
+                            if (ev.message.isProgramChange() || ev.message.isController())
+                                outMidi.addEvent(ev.message, samplePos);
                         }
                     }
                 }
