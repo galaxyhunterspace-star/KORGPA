@@ -41,3 +41,10 @@ VST3 instrument creation and `prepareToPlay()` are performed on a dedicated back
 - Each of the 16 mixer strips has an independent SOLO and MUTE toggle. Multiple SOLO buttons can be active; when at least one SOLO is active, only soloed tracks reach the master output.
 - Per-track peak meters show the actual generated/hosted audio level after the channel volume control, with a short release tail. Metering remains independent per track for the built-in synth and hosted VST instruments.
 - Track labels remain visible above the controls.
+
+
+## Aktualizacja interfejsu — panel keyboardowy 3D
+
+Interfejs otrzymał ciemną, metaliczną obudowę w stylu profesjonalnego keyboardu, podświetlany ekran, wydzielone sekcje panelu sterowania oraz bardziej przestrzenne suwaki z metalicznymi nakładkami. Mierniki poziomu są pionowe i umieszczone obok suwaków; mają segmentowe diody LED w kolorach zielonym, żółtym i czerwonym oraz znacznik Peak Hold. Przyciski SOLO i MUTE mają odrębne podświetlenie stanów aktywnych.
+
+To jest aktualizacja kodu źródłowego projektu. Kompilacja VST3/Standalone wymaga środowiska JUCE oraz kompilatora dla docelowego systemu.
