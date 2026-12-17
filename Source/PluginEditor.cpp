@@ -125,10 +125,18 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
 
     addAndMakeVisible(addVst2Btn);
     addAndMakeVisible(removeVst2Btn);
+    addAndMakeVisible(clearVst2BlacklistBtn);
     addAndMakeVisible(vst2ListBox);
-    addVst2Btn.setEnabled(false);
-    removeVst2Btn.setEnabled(false);
-    vst2ListBox.setEnabled(false);
+    const bool vst2Available = processor.isVst2HostingAvailable();
+    addVst2Btn.setEnabled(vst2Available);
+    removeVst2Btn.setEnabled(vst2Available);
+    clearVst2BlacklistBtn.setEnabled(vst2Available);
+    vst2ListBox.setEnabled(vst2Available);
+    if (!vst2Available) {
+        addVst2Btn.setButtonText("VST2 WYMAGA SDK");
+        removeVst2Btn.setButtonText("NIEDOSTEPNE");
+        clearVst2BlacklistBtn.setButtonText("NIEDOSTEPNE");
+    }
 
     rememberPluginsBtn.setToggleState(processor.isRememberingScannedPlugins(), juce::dontSendNotification);
     rememberPluginsBtn.onClick = [this]() {
@@ -157,6 +165,14 @@ VstPathsOptionsWindow::ContentComponent::ContentComponent(
         }
     };
 
+    clearVst2BlacklistBtn.onClick = [this]() {
+        processor.clearVst2ScanBlacklist();
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon,
+            "Lista pominiętych VST2",
+            "Lista pominiętych DLL została wyczyszczona. Przy kolejnym skanowaniu moduły zostaną sprawdzone ponownie.");
+    };
+
     scanNowBtn.onClick = [this]() {
         ownerWindow.setVisible(false);
         if (scanCallback) scanCallback();
@@ -177,9 +193,17 @@ void VstPathsOptionsWindow::ContentComponent::refreshLists() {
 }
 
 void VstPathsOptionsWindow::ContentComponent::addFolder(bool forVst3) {
+    if (!forVst3 && !processor.isVst2HostingAvailable()) {
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon,
+            "VST2 DLL",
+            "Ta kompilacja nie zawiera hostingu VST2. Aby go aktywowac, potrzebny jest zewnetrzny, legalnie pozyskany VST2 SDK oraz kompilacja z opcja TYROS_ENABLE_VST2=ON.");
+        return;
+    }
+
     const juce::String title = forVst3
         ? "Wybierz folder z instrumentami VST3"
-        : "Skanowanie VST2 DLL jest wyłączone. Dodaj folder VST3.";
+        : "Wybierz folder z instrumentami VST2 (.DLL)";
 
     folderChooser = std::make_unique<juce::FileChooser>(title, juce::File{});
     folderChooser->launchAsync(
@@ -200,7 +224,10 @@ void VstPathsOptionsWindow::ContentComponent::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(0xff55b9e8));
     g.setFont(juce::Font(juce::FontOptions(13.0f).withStyle("Bold")));
     g.drawText("SCIEZKI INSTRUMENTOW VST3 (.vst3)", 16, 12, 580, 20, juce::Justification::left);
-    g.drawText("VST2 DLL (pomijane — skanowanie obejmuje wyłącznie VST3)", 16, 198, 580, 20, juce::Justification::left);
+    const auto vst2Heading = processor.isVst2HostingAvailable()
+        ? "SCIEZKI INSTRUMENTOW VST2 (.DLL)"
+        : "VST2 DLL — nieaktywne w tej kompilacji (brak SDK)";
+    g.drawText(vst2Heading, 16, 198, 580, 20, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff2a2f38));
     g.drawRect(16, 36, 588, 120);
@@ -212,8 +239,9 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
     removeVst3Btn.setBounds(218, 162, 195, 26);
     vst3ListBox.setBounds(17, 37, 586, 118);
 
-    addVst2Btn.setBounds(16, 348, 215, 26);
-    removeVst2Btn.setBounds(238, 348, 195, 26);
+    addVst2Btn.setBounds(16, 348, 188, 26);
+    removeVst2Btn.setBounds(211, 348, 180, 26);
+    clearVst2BlacklistBtn.setBounds(398, 348, 206, 26);
     vst2ListBox.setBounds(17, 223, 586, 118);
 
     rememberPluginsBtn.setBounds(16, 382, 330, 28);
@@ -222,7 +250,7 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
 }
 
 VstPathsOptionsWindow::VstPathsOptionsWindow(TyrosArrangerProcessor& proc, std::function<void()> onScanRequested)
-    : DocumentWindow("Opcje skanowania instrumentow VST3 (bezpieczny tryb)",
+    : DocumentWindow("Opcje skanowania instrumentow VST3 / VST2",
                      juce::Colour(0xff16191e),
                      DocumentWindow::closeButton)
 {
@@ -590,15 +618,15 @@ void TyrosArrangerEditor::triggerAsyncScan() {
     juce::Component::SafePointer<TyrosArrangerEditor> safeThis(this);
     juce::Thread::launch([safeThis]() {
         if (safeThis == nullptr) return;
-        safeThis->processor.scanDefaultVst3Plugins();
+        safeThis->processor.scanPlugins();
         juce::MessageManager::callAsync([safeThis]() {
             if (safeThis == nullptr) return;
             safeThis->scanPluginsBtn.setEnabled(true);
             safeThis->scanPluginsBtn.setButtonText("SCAN VSTi");
-            juce::String msg = "Znaleziono instrumentow VST3 (efekty pomijane): " + juce::String(safeThis->processor.knownPlugins.getNumTypes());
-            if (safeThis->processor.lastPluginError.isNotEmpty()) {
-                msg += "\nUwaga: " + safeThis->processor.lastPluginError;
-            }
+            juce::String msg = "Znaleziono instrumentow VSTi (VST3/VST2): "
+                + juce::String(safeThis->processor.knownPlugins.getNumTypes());
+            if (safeThis->processor.lastPluginError.isNotEmpty())
+                msg += "\n\n" + safeThis->processor.lastPluginError;
             juce::AlertWindow::showMessageBoxAsync(
                 juce::MessageBoxIconType::InfoIcon,
                 "Skanowanie instrumentow VSTi",
@@ -942,7 +970,7 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
     g.setColour(juce::Colours::lightgrey);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("Split: " + juce::String(processor.splitPoint.load()) +
-               " | VST3i: " + juce::String(processor.knownPlugins.getNumTypes()) +
+               " | VSTi: " + juce::String(processor.knownPlugins.getNumTypes()) +
                " | Sync: " + juce::String(processor.dawSync.load() ? "DAW CLOCK" : "INTERNAL"),
                dispInt.getX() + 12, dispInt.getBottom() - 17, 530, 14, juce::Justification::left);
 }
