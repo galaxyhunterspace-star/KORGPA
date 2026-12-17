@@ -43,7 +43,6 @@ public:
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
 
-    // Hostowanie wylacznie instrumentow VST3 oraz VSTi (.dll) dla kazdej z 16 sciezek
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
     std::atomic<bool> isScanningPlugins{false};
