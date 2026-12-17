@@ -31,14 +31,12 @@ bool TyrosArrangerProcessor::isInstrumentPlugin(const juce::PluginDescription& d
 
 void TyrosArrangerProcessor::filterKnownPluginsToInstrumentsOnly() {
     std::vector<juce::PluginDescription> toRemove;
-    for (const auto& desc : knownPlugins.getTypes()) {
-        if (!isInstrumentPlugin(desc)) {
-            toRemove.push_back(desc);
-        }
+    for (const auto* desc : knownPlugins.getTypes()) {
+        if (desc != nullptr && !isInstrumentPlugin(*desc))
+            toRemove.push_back(*desc);
     }
-    for (const auto& desc : toRemove) {
+    for (const auto& desc : toRemove)
         knownPlugins.removeType(desc);
-    }
 }
 
 juce::File TyrosArrangerProcessor::getScanConfigFile() {
@@ -185,81 +183,129 @@ void TyrosArrangerProcessor::collectStudioOneVstFolders(juce::FileSearchPath& vs
 }
 
 void TyrosArrangerProcessor::scanDefaultVst3Plugins() {
-    if (isScanningPlugins.exchange(true)) return;
+    // Do not run two scans at once. The scan is deliberately limited to VST3.
+    // VST2 discovery in JUCE requires loading each DLL to query its category;
+    // that can execute arbitrary third-party code inside the DAW process and
+    // is a common cause of hosts hanging during scans.
+    if (isScanningPlugins.exchange(true))
+        return;
 
-    const juce::ScopedLock loadGuard(pluginLoadLock);
-    knownPlugins.clear();
     lastPluginError.clear();
+    juce::KnownPluginList discoveredInstruments;
+    int inspectedModules = 0;
+    int acceptedInstruments = 0;
+    int rejectedEffects = 0;
+    int failedModules = 0;
 
-    juce::FileSearchPath studioOneVst3;
-    juce::FileSearchPath studioOneVst2;
-    collectStudioOneVstFolders(studioOneVst3, studioOneVst2);
-
-    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
-        auto* fmt = pluginFormatManager.getFormat(i);
-        if (fmt == nullptr) continue;
-
-        const auto fmtName = fmt->getName();
-        const bool isVst3 = fmtName.containsIgnoreCase("VST3");
-        const bool isVst2 = (!isVst3) && (fmtName.containsIgnoreCase("VST") || fmtName.containsIgnoreCase("DLL"));
-        if (!isVst3 && !isVst2) continue;
-
-        juce::FileSearchPath searchPaths = fmt->getDefaultLocationsToSearch();
+    try {
+        juce::FileSearchPath searchPaths;
+        if (auto* vst3Format = [&]() -> juce::AudioPluginFormat* {
+                for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i) {
+                    auto* format = pluginFormatManager.getFormat(i);
+                    if (format != nullptr && format->getName().containsIgnoreCase("VST3"))
+                        return format;
+                }
+                return nullptr;
+            }()) {
+            searchPaths = vst3Format->getDefaultLocationsToSearch();
 
 #if JUCE_WINDOWS
-        if (isVst3) {
             juce::File commonVst3("C:\\Program Files\\Common Files\\VST3");
-            if (commonVst3.isDirectory()) searchPaths.addIfNotAlreadyThere(commonVst3);
+            if (commonVst3.isDirectory())
+                searchPaths.addIfNotAlreadyThere(commonVst3);
 
-            for (int p = 0; p < studioOneVst3.getNumPaths(); ++p) {
-                searchPaths.addIfNotAlreadyThere(studioOneVst3[p]);
-            }
-        } else if (isVst2) {
-            const char* defaultDllDirs[] = {
-                "C:\\Program Files\\Steinberg\\VstPlugins",
-                "C:\\Program Files\\Common Files\\Steinberg\\VST2",
-                "C:\\Program Files\\Common Files\\VST2",
-                "C:\\Program Files\\VstPlugins",
-                "C:\\VSTPlugins",
-                "C:\\VST"
-            };
-            for (const char* dirPath : defaultDllDirs) {
-                juce::File d(dirPath);
-                if (d.isDirectory()) searchPaths.addIfNotAlreadyThere(d);
-            }
-
-            for (int p = 0; p < studioOneVst2.getNumPaths(); ++p) {
-                searchPaths.addIfNotAlreadyThere(studioOneVst2[p]);
-            }
-        }
+            juce::FileSearchPath studioOneVst3;
+            juce::FileSearchPath ignoredVst2;
+            collectStudioOneVstFolders(studioOneVst3, ignoredVst2);
+            for (int i = 0; i < studioOneVst3.getNumPaths(); ++i)
+                searchPaths.addIfNotAlreadyThere(studioOneVst3[i]);
 #endif
 
-        const auto& chosenList = isVst3 ? vst3ScanFolders : vst2ScanFolders;
-        for (const auto& customPath : chosenList) {
-            juce::File cf(customPath);
-            if (cf.isDirectory()) {
-                searchPaths.addIfNotAlreadyThere(cf);
+            // Only user-configured VST3 folders are considered. VST2 DLL paths
+            // are intentionally not passed to any scanner.
+            {
+                const juce::ScopedLock pathLock(pluginLoadLock);
+                for (const auto& path : vst3ScanFolders) {
+                    juce::File folder(path);
+                    if (folder.isDirectory())
+                        searchPaths.addIfNotAlreadyThere(folder);
+                }
             }
-        }
 
-        if (searchPaths.getNumPaths() == 0) continue;
+            // JUCE's path search only enumerates candidate modules. Each VST3
+            // module is queried for its class descriptions; only descriptions
+            // explicitly marked as instruments enter the browser.
+            const auto candidates = vst3Format->searchPathsForPlugins(searchPaths, true, false);
+            for (const auto& candidate : candidates) {
+                ++inspectedModules;
+                try {
+                    // VST3 bundles normally provide moduleinfo.json with class
+                    // categories. Pure effect bundles are rejected from this
+                    // lightweight text metadata before JUCE queries the module.
+                    juce::File moduleFile(candidate);
+                    juce::File moduleInfo = moduleFile.getChildFile("Contents")
+                        .getChildFile("Resources").getChildFile("moduleinfo.json");
+                    if (!moduleInfo.existsAsFile() && moduleFile.isDirectory()) {
+                        juce::Array<juce::File> metadataFiles;
+                        moduleFile.findChildFiles(metadataFiles, juce::File::findFiles, true, "moduleinfo.json");
+                        if (!metadataFiles.isEmpty())
+                            moduleInfo = metadataFiles.getFirst();
+                    }
 
-        juce::PluginDirectoryScanner scanner(knownPlugins, *fmt, searchPaths, true, juce::File());
-        juce::String currentFile;
+                    if (moduleInfo.existsAsFile()) {
+                        const auto metadata = moduleInfo.loadFileAsString();
+                        if (!metadata.containsIgnoreCase("Instrument")) {
+                            ++rejectedEffects;
+                            continue;
+                        }
+                    }
 
-        for (int safetyCounter = 0; safetyCounter < 4000; ++safetyCounter) {
-            bool hasMore = false;
-            try {
-                hasMore = scanner.scanNextFile(true, currentFile);
-            } catch (...) {
-                lastPluginError = "Pominieto bledny plik wtyczki: " + currentFile;
-                hasMore = true;
+                    juce::OwnedArray<juce::PluginDescription> descriptions;
+                    {
+                        const juce::ScopedLock formatLock(pluginLoadLock);
+                        vst3Format->findAllTypesForFile(descriptions, candidate);
+                    }
+
+                    for (const auto* description : descriptions) {
+                        if (description == nullptr)
+                            continue;
+                        if (description->isInstrument) {
+                            discoveredInstruments.addType(*description);
+                            ++acceptedInstruments;
+                        } else {
+                            ++rejectedEffects;
+                        }
+                    }
+                } catch (...) {
+                    ++failedModules;
+                }
             }
-            if (!hasMore) break;
+        } else {
+            lastPluginError = "Nie znaleziono formatu VST3 w JUCE.";
         }
+    } catch (...) {
+        lastPluginError = "Skanowanie VST3 przerwane przez blad formatu lub pliku.";
     }
 
-    filterKnownPluginsToInstrumentsOnly();
+    // Publish the completed list in one short critical section. The audio
+    // processing thread is not held behind a directory scan.
+    {
+        const juce::ScopedLock publishLock(pluginLoadLock);
+        knownPlugins.clear();
+        for (const auto* description : discoveredInstruments.getTypes())
+            if (description != nullptr)
+                knownPlugins.addType(*description);
+    }
+
+    if (lastPluginError.isEmpty() || failedModules > 0) {
+        lastPluginError = "Tryb bezpieczny: tylko VST3. Moduly sprawdzone: "
+            + juce::String(inspectedModules) + ", instrumenty: "
+            + juce::String(acceptedInstruments) + ", efekty pominięte: "
+            + juce::String(rejectedEffects) + ", bledne moduly: "
+            + juce::String(failedModules)
+            + ". VST2 DLL nie sa skanowane.";
+    }
+
     isScanningPlugins.store(false);
 }
 

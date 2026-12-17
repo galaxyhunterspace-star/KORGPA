@@ -4,10 +4,12 @@
 - Loading a VST instrument now opens the instrument's own plug-in editor window automatically, when the plug-in provides one.
 - The track plug-in menu includes an option to reopen the instrument editor so presets/patches can be changed later.
 - Closing the instrument window hides it; it remains available from the track menu.
-- Instrument filtering now relies on JUCE's explicit `PluginDescription::isInstrument` flag. Audio effects are removed from the selectable plug-in list.
+- Plug-in discovery is restricted to VST3 modules. Only descriptions explicitly marked by JUCE as instruments (`PluginDescription::isInstrument`) are added to the instrument list; audio-effect descriptions are discarded immediately.
+- VST2 `.dll` scanning is disabled. JUCE's VST2 discovery has to load DLL code to identify the plug-in category, which can hang or destabilize a DAW when an effect or a faulty plug-in is encountered. The project CMake configuration also does not enable VST2 hosting.
+- Scanning no longer holds the plug-in loading lock for the whole directory walk. The discovered instrument list is published in one short locked section.
 
 ## Notes
-- The scanner must inspect plug-in binaries to discover their metadata. Effects may therefore be examined during scanning, but they are excluded from the final instrument list.
+- VST3 class metadata is queried to distinguish instruments from effects. Effect classes are never added to the instrument browser or instantiated by the scan. As with any in-process VST3 metadata query, a malformed third-party VST3 module may still fail during its own factory query; such failures are caught and skipped where the plug-in format permits.
 - Some plug-ins do not provide a custom graphical editor. Such plug-ins can load, but their own preset browser cannot be displayed by the host.
 - The current CMake configuration enables JUCE VST3 hosting. VST2 `.dll` hosting is not enabled by this project configuration.
 
