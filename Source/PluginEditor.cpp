@@ -239,6 +239,13 @@ void VstPathsOptionsWindow::ContentComponent::resized() {
     closeBtn.setBounds(488, 420, 116, 30);
 }
 
+juce::Font Pa1000LookAndFeel::getComboBoxFont(juce::ComboBox& comboBox) {
+    // Combo-box text follows the actual control height, so selectors shrink
+    // together with the plug-in instead of retaining a desktop-sized font.
+    const float h = static_cast<float>(comboBox.getHeight());
+    return juce::Font(juce::FontOptions(juce::jlimit(7.0f, 13.0f, h * 0.52f)));
+}
+
 VstPathsOptionsWindow::VstPathsOptionsWindow(TyrosArrangerProcessor& proc, std::function<void()> onScanRequested)
     : DocumentWindow("Opcje skanowania instrumentow VST3 (bezpieczny tryb)",
                      juce::Colour(0xff16191e),
@@ -617,6 +624,8 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(dawSyncBtn);
 
+    loadStyBtn.setButtonText("SELECT STYLE");
+    loadStyBtn.setTooltip("Choose a Yamaha style file (.STY)");
     addAndMakeVisible(loadStyBtn);
     loadStyBtn.onClick = [this]() {
         fileChooser = std::make_unique<juce::FileChooser>("Wybierz styl Yamaha Tyros (.sty)", juce::File{}, "*.sty;*.mid;*.kar");
@@ -1075,10 +1084,8 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     g.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
     g.drawText("ARRANGER WORKSTATION", 124, 26, 160, 14, juce::Justification::left);
 
-    // Subtle engraved legends and hardware separators.
-    g.setColour(juce::Colour(0xff7c858e));
-    g.drawHorizontalLine(260, 42, 1558);
-    g.drawHorizontalLine(455, 35, 1565);
+    // The full-width horizontal divider lines were removed to keep the
+    // workstation surface visually clean and avoid splitting the control area.
     g.setColour(juce::Colour(0xff080a0c));
     for (auto pt : {juce::Point<float>(34, 24), juce::Point<float>(1566, 24),
                     juce::Point<float>(34, 678), juce::Point<float>(1566, 678)}) {
@@ -1108,7 +1115,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
         g.drawText("STYLE", disp.getX()+14.0f, contentY, 58.0f, 15.0f, juce::Justification::left);
         g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(16).withStyle("Bold")));
         g.drawText(processor.loadedStyleName.isEmpty() ? "No style loaded" : processor.loadedStyleName,
-                   disp.getX()+14.0f, contentY+15.0f, juce::jmax(120.0f, disp.getWidth()-28.0f), 25.0f, juce::Justification::left, true);
+                   disp.getX()+14.0f, contentY+15.0f, juce::jmax(90.0f, disp.getWidth()-164.0f), 25.0f, juce::Justification::left, true);
         g.setColour(juce::Colour(0xff65f0b0)); g.setFont(juce::Font(juce::FontOptions(23).withStyle("Bold")));
         g.drawText(processor.currentChord.name, disp.getX()+14.0f, contentY+49.0f, juce::jmin(190.0f, disp.getWidth()*0.45f), 32.0f, juce::Justification::left);
         g.setColour(juce::Colour(0xffb8c8d6)); g.setFont(juce::Font(juce::FontOptions(11)));
@@ -1198,7 +1205,14 @@ void TyrosArrangerEditor::resized() {
 
     keyboardToggleBtn.setBounds(juce::roundToInt(300.0f*scale+ox), juce::roundToInt(18.0f*scale+oy),
                                juce::roundToInt(132.0f*scale), juce::roundToInt(25.0f*scale));
-    loadStyBtn.setBounds(left(132,66,148,25)); scanPluginsBtn.setBounds(left(132,98,88,23));
+    // Style selection lives on the main display, beside the loaded style name.
+    // Its geometry follows the display panel when that panel is resized.
+    const auto displayFrame = panelBounds[2];
+    loadStyBtn.setBounds(juce::roundToInt(ox + (displayFrame.getRight() - 16.0f - 132.0f) * scale),
+                         juce::roundToInt(oy + (displayFrame.getY() + 55.0f) * scale),
+                         juce::jmax(1, juce::roundToInt(124.0f * scale)),
+                         juce::jmax(1, juce::roundToInt(23.0f * scale)));
+    scanPluginsBtn.setBounds(left(132,98,88,23));
     vstOptionsBtn.setBounds(left(224,98,68,23)); autoFillBtn.setBounds(left(132,128,88,22));
     dawSyncBtn.setBounds(left(224,128,68,22)); liveTrackLabel.setBounds(left(42,178,100,14));
     liveTrackSelector.setBounds(left(42,194,94,24)); recordArmBtn.setBounds(left(142,194,92,24));

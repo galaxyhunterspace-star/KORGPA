@@ -733,10 +733,14 @@ void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
         }
 
         if (!isEmpty) {
-            // Refresh on every press/release. A single held note is interpreted
-            // as its major chord by ChordDetector.
+            // Update the arranger harmony from the currently held left-hand keys.
+            // A single key is interpreted as its major chord by ChordDetector.
             currentChord = chordDetector.detect(heldLeftHandNotes);
-        } else {
+        } else if (mode != 2) {
+            // HOLD TO PLAY and button mode clear the live chord when the left hand
+            // is released. PLAY UNTIL STOP (mode 2) deliberately keeps the last
+            // detected chord latched, so the accompaniment does not fall back to
+            // the untransposed/default C harmony after Note Off.
             currentChord = DetectedChord{};
         }
     }

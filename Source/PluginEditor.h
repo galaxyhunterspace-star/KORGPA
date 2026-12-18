@@ -19,6 +19,7 @@ public:
                               bool shouldDrawButtonAsHighlighted,
                               bool shouldDrawButtonAsDown) override;
     juce::Font getTextButtonFont(juce::TextButton& button, int buttonHeight) override;
+    juce::Font getComboBoxFont(juce::ComboBox& comboBox) override;
 };
 
 class VstPathsOptionsWindow : public juce::DocumentWindow {
@@ -176,7 +177,7 @@ private:
     SplitPointMarker splitPointMarker{[this](int note) { processor.splitPoint.store(note); }};
     juce::ToggleButton autoFillBtn{"AUTO FILL"};
     juce::ToggleButton dawSyncBtn{"SYNC"};
-    juce::TextButton loadStyBtn{"LOAD .STY"};
+    juce::TextButton loadStyBtn{"SELECT STYLE"};
     juce::TextButton scanPluginsBtn{"SCAN VSTi"};
     juce::TextButton vstOptionsBtn{"VST OPTIONS"};
     juce::ComboBox liveTrackSelector;
