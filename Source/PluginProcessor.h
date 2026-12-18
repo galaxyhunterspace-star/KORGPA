@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "ChordDetector.h"
+#include "StyleParser.h"
 #include "StyParser.h"
 #include <array>
 #include <atomic>
@@ -35,7 +36,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "Tyros Arranger"; }
+    const juce::String getName() const override { return "Universal Arranger"; }
 
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -90,6 +91,10 @@ public:
     // 0 = START button only, 1 = hold left-hand keys to play,
     // 2 = latch playback until STOP is pressed.
     std::atomic<int> arrangerStartMode{0};
+    std::atomic<int> masterTranspose{0};
+    std::atomic<float> masterVolume{0.9f};
+    std::atomic<int> chordMode{0};
+    std::atomic<int> preferredVendor{0};
 
     SectionType currentSection = SectionType::MainA;
     SectionType pendingSection = SectionType::MainA;
@@ -99,7 +104,8 @@ public:
 
     ChordDetector chordDetector;
     DetectedChord currentChord;
-    StyParser styParser;
+    StyleParser styleParser;
+    StyParser& styParser = styleParser;
 
     void requestSection(SectionType next);
     void setPlaying(bool play);

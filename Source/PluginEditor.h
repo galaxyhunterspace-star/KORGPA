@@ -71,8 +71,6 @@ private:
     std::unique_ptr<ContentComponent> content;
 };
 
-// Hosts the plug-in's own editor in a separate top-level window.
-// The editor component is owned by AudioPluginInstance, not by this window.
 class HostedPluginEditorWindow : public juce::DocumentWindow {
 public:
     explicit HostedPluginEditorWindow(juce::AudioPluginInstance& plugin);
@@ -84,9 +82,6 @@ private:
     juce::AudioProcessorEditor* pluginEditor = nullptr;
 };
 
-
-
-// Small draggable grip used to independently resize a functional panel.
 class PanelResizeGrip : public juce::Component {
 public:
     explicit PanelResizeGrip(std::function<void(float, float)> dragCallback);
@@ -97,7 +92,6 @@ private:
     std::function<void(float, float)> callback;
     juce::Point<float> lastPosition;
 };
-
 
 class PanelMoveGrip : public juce::Component {
 public:
@@ -110,7 +104,6 @@ private:
     juce::Point<float> lastPosition;
 };
 
-// Draggable split-point marker positioned directly above the on-screen keyboard.
 class SplitPointMarker : public juce::Component {
 public:
     explicit SplitPointMarker(std::function<void(int)> changed);
@@ -126,10 +119,10 @@ private:
     std::function<void(int)> onChanged;
 };
 
-// Five-octave on-screen MIDI keyboard (C2-C7).
 class FiveOctaveKeyboard : public juce::Component {
 public:
     explicit FiveOctaveKeyboard(std::function<void(int, bool)> noteCallback);
+    void setHighlightedPitchClasses(const std::array<bool, 12>& activePC, int splitNote);
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
@@ -140,6 +133,8 @@ private:
     void updateHeldNote(int newNote);
     std::function<void(int, bool)> callback;
     int heldNote = -1;
+    int splitMidiNote = 60;
+    std::array<bool, 12> chordPitchClasses{};
 };
 
 class TyrosArrangerEditor : public juce::AudioProcessorEditor,
@@ -176,7 +171,7 @@ private:
     juce::Label tempoLabel{"tempoLabel", "TEMPO"};
     SplitPointMarker splitPointMarker{[this](int note) { processor.splitPoint.store(note); }};
     juce::ToggleButton autoFillBtn{"AUTO FILL"};
-    juce::ToggleButton dawSyncBtn{"SYNC"};
+    juce::ToggleButton dawSyncBtn{"SYNC DAW"};
     juce::TextButton loadStyBtn{"SELECT STYLE"};
     juce::TextButton scanPluginsBtn{"SCAN VSTi"};
     juce::TextButton vstOptionsBtn{"VST OPTIONS"};
@@ -186,10 +181,9 @@ private:
     juce::TextButton exportMidiBtn{"EXPORT MIDI"};
     FiveOctaveKeyboard pianoKeyboard;
 
-    // Independently movable/resizable panel frames in the 1600x700 design space.
     std::array<juce::Rectangle<float>, 6> panelBounds{{
-        {28,38,270,218}, {28,330,1544,260}, {850,38,438,218},
-        {1298,38,274,218}, {28,260,1544,65}, {24,596,1552,94}
+        {28,68,285,224}, {28,384,1544,288}, {327,68,946,224},
+        {1287,68,285,224}, {28,304,1544,68}, {24,546,1552,144}
     }};
     std::array<std::unique_ptr<PanelResizeGrip>, 6> panelResizeGrips;
     std::array<std::unique_ptr<PanelMoveGrip>, 6> panelMoveGrips;

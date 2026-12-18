@@ -3,6 +3,12 @@
 #include <set>
 #include <vector>
 
+enum class ChordRecognitionMode {
+    SingleFinger = 0,
+    Fingered = 1,
+    FullKeyboard = 2
+};
+
 struct DetectedChord {
     int root = 0;           // 0 = C, 1 = C#, ... 11 = B
     int bass = 0;           // Najnizsza nuta (dla akordow slash)
@@ -12,13 +18,43 @@ struct DetectedChord {
 
 class ChordDetector {
 public:
-    DetectedChord detect(const std::set<int>& heldNotes) const {
+    DetectedChord detect(const std::set<int>& heldNotes,
+                         ChordRecognitionMode mode = ChordRecognitionMode::SingleFinger) const {
         DetectedChord result;
         if (heldNotes.empty()) return result;
 
         result.bass = (*heldNotes.begin()) % 12;
         std::set<int> pitchClasses;
         for (int n : heldNotes) pitchClasses.insert(n % 12);
+
+        static const char* noteNames[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+
+        if (pitchClasses.size() == 1) {
+            result.root = *pitchClasses.begin();
+            result.bass = result.root;
+            result.valid = true;
+            result.name = juce::String(noteNames[result.root]);
+            return result;
+        }
+
+        if (mode == ChordRecognitionMode::SingleFinger && pitchClasses.size() == 2) {
+            const int first = *pitchClasses.begin();
+            const int second = *std::next(pitchClasses.begin());
+            const int interval = (second - first + 12) % 12;
+            result.root = first;
+            result.bass = result.bass;
+            result.valid = true;
+            if (interval == 3 || interval == 9) {
+                result.name = juce::String(noteNames[first]) + "m";
+            } else if (interval == 5) {
+                result.name = juce::String(noteNames[first]) + "sus4";
+            } else {
+                result.name = juce::String(noteNames[first]);
+            }
+            if (result.bass != result.root)
+                result.name += "/" + juce::String(noteNames[result.bass]);
+            return result;
+        }
 
         struct Pattern { std::vector<int> intervals; const char* suffix; };
         const std::vector<Pattern> patterns = {
@@ -36,19 +72,6 @@ public:
             {{0, 5, 7},     "sus4"}
         };
 
-        static const char* noteNames[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-
-        // Single-finger arranger input: one key establishes a major chord
-        // whose root and bass are the played note. Without this case the
-        // detector only accepted three- and four-note chord shapes.
-        if (pitchClasses.size() == 1) {
-            result.root = *pitchClasses.begin();
-            result.bass = result.root;
-            result.valid = true;
-            result.name = juce::String(noteNames[result.root]);
-            return result;
-        }
-
         for (int root : pitchClasses) {
             for (const auto& p : patterns) {
                 bool match = true;
@@ -58,7 +81,7 @@ public:
                         break;
                     }
                 }
-                if (match && pitchClasses.size() == p.intervals.size()) {
+                if (match && (mode == ChordRecognitionMode::FullKeyboard || pitchClasses.size() == p.intervals.size())) {
                     result.root = root;
                     result.valid = true;
                     result.name = juce::String(noteNames[root]) + p.suffix;
@@ -68,6 +91,11 @@ public:
                 }
             }
         }
+
+        // Fallback for FullKeyboard / non-standard voicings: lowest note as root
+        result.root = result.bass;
+        result.valid = true;
+        result.name = juce::String(noteNames[result.root]);
         return result;
     }
 };

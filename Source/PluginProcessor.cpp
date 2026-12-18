@@ -50,7 +50,7 @@ TyrosArrangerProcessor::~TyrosArrangerProcessor() {
 void TyrosArrangerProcessor::getStateInformation(juce::MemoryBlock& destData) {
     // Studio One calls this when saving the song/state. Store the complete
     // arranger setup and each hosted instrument's own serialized state.
-    juce::XmlElement root("TYROS_ARRANGER_STATE");
+    juce::XmlElement root("UNIVERSAL_ARRANGER_STATE");
     root.setAttribute("version", 1);
     root.setAttribute("tempo", tempoBPM.load());
     root.setAttribute("splitPoint", splitPoint.load());
@@ -93,7 +93,7 @@ void TyrosArrangerProcessor::setStateInformation(const void* data, int sizeInByt
         return;
 
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
-    if (xml == nullptr || !xml->hasTagName("TYROS_ARRANGER_STATE"))
+    if (xml == nullptr || !xml->hasTagName("UNIVERSAL_ARRANGER_STATE"))
         return;
 
     tempoBPM.store(juce::jlimit(30.0, 300.0, xml->getDoubleAttribute("tempo", 120.0)));
@@ -109,7 +109,7 @@ void TyrosArrangerProcessor::setStateInformation(const void* data, int sizeInByt
     if (loadedStylePath.isNotEmpty()) {
         const juce::File styleFile(loadedStylePath);
         if (styleFile.existsAsFile())
-            styParser.loadFromFile(styleFile);
+            styleParser.loadFromFile(styleFile, static_cast<StyleVendor>(preferredVendor.load()));
     }
 
     for (auto* track : xml->getChildIterator()) {
@@ -735,7 +735,7 @@ void TyrosArrangerProcessor::handleVirtualKeyNote(int midiNote, bool isDown) {
         if (!isEmpty) {
             // Update the arranger harmony from the currently held left-hand keys.
             // A single key is interpreted as its major chord by ChordDetector.
-            currentChord = chordDetector.detect(heldLeftHandNotes);
+            currentChord = chordDetector.detect(heldLeftHandNotes, static_cast<ChordRecognitionMode>(chordMode.load()));
         } else if (mode != 2) {
             // HOLD TO PLAY and button mode clear the live chord when the left hand
             // is released. PLAY UNTIL STOP (mode 2) deliberately keeps the last
@@ -754,7 +754,7 @@ int TyrosArrangerProcessor::transposeNoteSTT(int note, int channel) const {
     if (channel == 10) return note;
     if (!currentChord.valid) return note;
 
-    int semitones = (channel == 11) ? currentChord.bass : currentChord.root;
+    int semitones = ((channel == 11) ? currentChord.bass : currentChord.root) + masterTranspose.load();
     int transposed = note + semitones;
     while (transposed > 108) transposed -= 12;
     while (transposed < 24)  transposed += 12;
@@ -1064,6 +1064,7 @@ void TyrosArrangerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         tr.outputLevel.store(juce::jmax(peak, released));
     }
 
+    buffer.applyGain(juce::jlimit(0.0f, 1.5f, masterVolume.load()));
     midiMessages.swapWith(outMidi);
 }
 
