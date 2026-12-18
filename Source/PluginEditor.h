@@ -168,6 +168,8 @@ private:
     Pa1000LookAndFeel paLookAndFeel;
 
     juce::TextButton startStopBtn{"START / STOP"};
+    juce::TextButton keyboardToggleBtn{"SHOW KEYBOARD"};
+    bool keyboardVisible = false;
     juce::ComboBox startModeSelector;
     juce::Slider tempoSlider;
     juce::Label tempoLabel{"tempoLabel", "TEMPO"};
@@ -185,8 +187,8 @@ private:
 
     // Independently movable/resizable panel frames in the 1600x700 design space.
     std::array<juce::Rectangle<float>, 6> panelBounds{{
-        {28,38,270,218}, {28,330,1544,118}, {850,38,438,218},
-        {1298,38,274,218}, {28,260,1544,65}, {24,466,1552,204}
+        {28,38,270,218}, {28,330,1544,260}, {850,38,438,218},
+        {1298,38,274,218}, {28,260,1544,65}, {24,596,1552,94}
     }};
     std::array<std::unique_ptr<PanelResizeGrip>, 6> panelResizeGrips;
     std::array<std::unique_ptr<PanelMoveGrip>, 6> panelMoveGrips;

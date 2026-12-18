@@ -520,8 +520,8 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
         panelResizeGrips[static_cast<size_t>(i)] = std::make_unique<PanelResizeGrip>([this, i](float dx, float dy) {
             const float uiScale = juce::jmin(getWidth() / 1600.0f, getHeight() / 700.0f);
             auto& r = panelBounds[static_cast<size_t>(i)];
-            static constexpr float minWidths[]  = {270.0f, 760.0f, 300.0f, 274.0f, 360.0f, 900.0f};
-            static constexpr float minHeights[] = {218.0f, 118.0f, 180.0f, 218.0f, 65.0f, 204.0f};
+            static constexpr float minWidths[]  = {250.0f, 1200.0f, 300.0f, 250.0f, 1100.0f, 900.0f};
+            static constexpr float minHeights[] = {180.0f, 190.0f, 150.0f, 180.0f, 55.0f, 90.0f};
             const auto idx = static_cast<size_t>(i);
             r.setSize(juce::jlimit(minWidths[idx], 1600.0f-r.getX(), r.getWidth()+dx / juce::jmax(0.01f, uiScale)),
                       juce::jlimit(minHeights[idx], 700.0f-r.getY(), r.getHeight()+dy / juce::jmax(0.01f, uiScale)));
@@ -553,6 +553,26 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     setLookAndFeel(&paLookAndFeel);
 
     addAndMakeVisible(startStopBtn);
+    keyboardToggleBtn.setTooltip("Show or hide the on-screen performance keyboard");
+    keyboardToggleBtn.onClick = [this]() {
+        keyboardVisible = !keyboardVisible;
+        keyboardToggleBtn.setButtonText(keyboardVisible ? "HIDE KEYBOARD" : "SHOW KEYBOARD");
+        pianoKeyboard.setVisible(keyboardVisible);
+        splitPointMarker.setVisible(keyboardVisible);
+        panelMoveGrips[5]->setVisible(keyboardVisible);
+        panelResizeGrips[5]->setVisible(keyboardVisible);
+        if (keyboardVisible) {
+            // Make room for the keyboard without overlapping the mixer.
+            panelBounds[1].setHeight(210.0f);
+            panelBounds[5] = {24.0f, 546.0f, 1552.0f, 144.0f};
+        } else {
+            panelBounds[1].setHeight(260.0f);
+            panelBounds[5] = {24.0f, 596.0f, 1552.0f, 94.0f};
+        }
+        resized();
+        repaint();
+    };
+    addAndMakeVisible(keyboardToggleBtn);
     startStopBtn.onClick = [this]() {
         processor.setPlaying(!processor.isPlaying.load());
     };
@@ -664,6 +684,10 @@ TyrosArrangerEditor::TyrosArrangerEditor(TyrosArrangerProcessor& p)
     };
     addAndMakeVisible(exportMidiBtn);
     addAndMakeVisible(pianoKeyboard);
+    pianoKeyboard.setVisible(false);
+    splitPointMarker.setVisible(false);
+    panelMoveGrips[5]->setVisible(false);
+    panelResizeGrips[5]->setVisible(false);
 
     static const char* secNames[12] = {
         "INTRO 1", "INTRO 2",
@@ -1042,7 +1066,7 @@ void TyrosArrangerEditor::paint(juce::Graphics& g) {
     bay(panelBounds[2], "MAIN DISPLAY");
     bay(panelBounds[3], "VOICE / TEMPO / REGISTRATION");
     bay(panelBounds[4], "STYLE CONTROL  |  INTRO  •  MAIN  •  FILL  •  ENDING");
-    bay(panelBounds[5], "61-KEY PERFORMANCE KEYBOARD  |  C2 – C7");
+    if (keyboardVisible) bay(panelBounds[5], "61-KEY PERFORMANCE KEYBOARD  |  C2 – C7");
 
     g.setColour(juce::Colour(0xffe6edf3));
     g.setFont(juce::Font(juce::FontOptions(21.0f).withStyle("Bold")));
@@ -1120,9 +1144,9 @@ void TyrosArrangerEditor::paintOverChildren(juce::Graphics& g) {
         const float stripTop = mr.getY() + 19.0f;
         const float stripBottom = mr.getBottom() - 8.0f;
         const float x = mr.getX() + 7.0f + static_cast<float>(i)*colStep + colStep*0.70f;
-        const float y = stripTop + 43.0f;
+        const float y = stripTop + 52.0f;
         const float w = 4.0f;
-        const float h = juce::jmax(12.0f, stripBottom - y - 18.0f);
+        const float h = juce::jmax(12.0f, stripBottom - y - 14.0f);
         g.setColour(juce::Colour(0xff080a0c));
         g.fillRoundedRectangle(x, y, w, h, 3.0f);
         // Segmented LED ladder: green, amber and red zones like a hardware mixer.
@@ -1170,11 +1194,10 @@ void TyrosArrangerEditor::resized() {
                                     juce::jmax(1, juce::roundToInt(h*scale)));
     };
     auto left=[&](float x,float y,int w,int h){return place(0,{28,38,270,218},x,y,w,h);};
-    auto mixer=[&](float x,float y,int w,int h){return place(1,{28,330,1544,118},x,y,w,h);};
     auto right=[&](float x,float y,int w,int h){return place(3,{1298,38,274,218},x,y,w,h);};
-    auto sections=[&](float x,float y,int w,int h){return place(4,{28,260,1544,65},x,y,w,h);};
-    auto keys=[&](float x,float y,int w,int h){return place(5,{24,466,1552,204},x,y,w,h);};
 
+    keyboardToggleBtn.setBounds(juce::roundToInt(300.0f*scale+ox), juce::roundToInt(18.0f*scale+oy),
+                               juce::roundToInt(132.0f*scale), juce::roundToInt(25.0f*scale));
     loadStyBtn.setBounds(left(132,66,148,25)); scanPluginsBtn.setBounds(left(132,98,88,23));
     vstOptionsBtn.setBounds(left(224,98,68,23)); autoFillBtn.setBounds(left(132,128,88,22));
     dawSyncBtn.setBounds(left(224,128,68,22)); liveTrackLabel.setBounds(left(42,178,100,14));
@@ -1185,11 +1208,12 @@ void TyrosArrangerEditor::resized() {
     const float columnStep = (mr.getWidth()-24.0f)/16.0f;
     const float stripTop = mr.getY()+19.0f;
     const float stripHeight = juce::jmax(1.0f, mr.getHeight()-28.0f);
-    const float nameH = juce::jlimit(9.0f, 13.0f, stripHeight*0.10f);
-    const float buttonH = juce::jlimit(10.0f, 14.0f, stripHeight*0.12f);
-    const float transposeH = juce::jlimit(9.0f, 13.0f, stripHeight*0.10f);
-    const float pluginH = juce::jlimit(9.0f, 13.0f, stripHeight*0.10f);
-    const float controlsGap = 2.0f;
+    // Compact control header leaves the majority of the mixer bay for long faders.
+    const float nameH = juce::jlimit(10.0f, 12.0f, stripHeight*0.065f);
+    const float buttonH = juce::jlimit(11.0f, 13.0f, stripHeight*0.07f);
+    const float transposeH = juce::jlimit(10.0f, 12.0f, stripHeight*0.065f);
+    const float pluginH = juce::jlimit(10.0f, 12.0f, stripHeight*0.065f);
+    const float controlsGap = 1.0f;
     const float faderY = stripTop + nameH + buttonH + transposeH + pluginH + controlsGap*3.0f;
     const float faderBottom = mr.getBottom()-8.0f;
     for(int i=0;i<16;++i) {
@@ -1230,7 +1254,7 @@ void TyrosArrangerEditor::resized() {
     const int keyboardX = juce::roundToInt(ox+(kf.getX()+10.0f)*scale);
     const int keyboardY = juce::roundToInt(oy+(kf.getY()+27.0f)*scale);
     const int keyboardW = juce::roundToInt((kf.getWidth()-20.0f)*scale);
-    const int keyboardH = juce::roundToInt(156.0f*scale);
+    const int keyboardH = juce::roundToInt(juce::jmax(48.0f, kf.getHeight()-38.0f)*scale);
     pianoKeyboard.setBounds(keyboardX, keyboardY, keyboardW, keyboardH);
     splitPointMarker.setBounds(keyboardX, keyboardY - juce::roundToInt(25.0f*scale), keyboardW,
                                juce::jmax(20, juce::roundToInt(23.0f*scale)));
@@ -1242,8 +1266,10 @@ void TyrosArrangerEditor::resized() {
         auto py=[&](float y){return juce::roundToInt(oy+y*scale);};
         panelMoveGrips[static_cast<size_t>(i)]->setBounds(px(r.getX()+5),py(r.getY()+3),juce::jmax(46,juce::roundToInt(58*scale)),juce::jmax(13,juce::roundToInt(16*scale)));
         panelResizeGrips[static_cast<size_t>(i)]->setBounds(px(r.getRight()-18),py(r.getBottom()-18),juce::jmax(14,juce::roundToInt(18*scale)),juce::jmax(14,juce::roundToInt(18*scale)));
-        panelMoveGrips[static_cast<size_t>(i)]->toFront(false);
-        panelResizeGrips[static_cast<size_t>(i)]->toFront(false);
+        if (i != 5 || keyboardVisible) {
+            panelMoveGrips[static_cast<size_t>(i)]->toFront(false);
+            panelResizeGrips[static_cast<size_t>(i)]->toFront(false);
+        }
     }
 }
 
